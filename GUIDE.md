@@ -14,9 +14,12 @@ Scope: a household employer in San Diego, CA. Tax year 2026. San Diego has no lo
 ## 2. Layout
 
 ```
-Cargo.toml        lib + bin both named nanny_payroll; only dependency is clap
-src/lib.rs        ALL domain logic: rates, brackets, types, calculate(), unit tests
-src/main.rs       CLI only: arg parsing, building PayrollInput, printing
+Cargo.toml                   workspace root (shared version/edition/deps)
+crates/core/src/lib.rs       ALL domain logic: rates, brackets, types, calculate(), tests
+crates/core/src/request.rs  PayRequest: validation + hourly-to-gross, shared by every front end
+crates/cli/src/main.rs      CLI only: clap args -> PayRequest -> print
+crates/server/src/main.rs   axum server: JSON -> PayRequest -> JSON
+crates/server/static/        index.html frontend, embedded into the binary
 README.md         user-facing usage and disclaimers
 GUIDE.md          this file
 ```
@@ -78,15 +81,15 @@ These are real issues in the current code, found while writing this guide. Rough
 
 ## 7. Working offline
 
-- `cargo build`, `cargo test`, `cargo run -- ...` all work offline. `clap` and its deps are already in `~/.cargo` and `Cargo.lock` from earlier builds. **Do not add a new dependency before you board**, because it needs the network. Run `cargo build` once before the flight to confirm the cache is warm.
+- `cargo build`, `cargo test`, `cargo run -p nanny_payroll_cli -- ...` all work offline. All dependencies (clap, axum, tokio, serde) are already cached. Server: `cargo run -p nanny_payroll_server`, then open http://127.0.0.1:3000 (override with `PORT`).
 - `cargo doc --open` works offline and renders the `///` comments.
 - Useful loop:
 
 ```bash
 cargo test                       # fast, run after every change
-cargo run -- calc --rate 30 --hours 40 --frequency weekly
-cargo run -- calc --gross 3000 --ytd 182000      # exercises the SS cap
-cargo run -- calc --gross 1200 --include-income-tax-estimates
+cargo run -p nanny_payroll_cli -- calc --rate 30 --hours 40 --frequency weekly
+cargo run -p nanny_payroll_cli -- calc --gross 3000 --ytd 182000      # exercises the SS cap
+cargo run -p nanny_payroll_cli -- calc --gross 1200 --include-income-tax-estimates
 cargo clippy                     # if installed
 ```
 

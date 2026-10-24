@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use nanny_payroll::{calculate, FilingStatus, PayFrequency, PayrollInput};
+use nanny_payroll::{calculate, FilingStatus, PayFrequency, PayRequest};
 
 #[derive(Parser)]
 #[command(name = "nanny-payroll", version, about = "Nanny payroll calculator (San Diego / CA household employer, 2026 rates)")]
@@ -96,28 +96,22 @@ fn main() {
 }
 
 fn run_calc(args: CalcArgs) {
-    let gross = if let Some(g) = args.gross {
-        g
-    } else if let Some(rate) = args.rate {
-        let regular = args.hours * rate;
-        let ot = args.overtime_hours * rate * 1.5;
-        regular + ot
-    } else {
-        eprintln!("Error: provide either --gross or --rate + --hours");
-        std::process::exit(1);
-    };
-
-    if gross <= 0.0 {
-        eprintln!("Error: gross pay must be positive");
-        std::process::exit(1);
-    }
-
-    let input = PayrollInput {
-        gross_pay: gross,
-        ytd_gross_before: args.ytd,
-        filing_status: args.filing.into(),
-        pay_frequency: args.frequency.into(),
+    let request = PayRequest {
+        gross: args.gross,
+        rate: args.rate,
+        hours: args.hours,
+        overtime_hours: args.overtime_hours,
+        ytd: args.ytd,
+        frequency: Some(args.frequency.into()),
+        filing: Some(args.filing.into()),
         include_income_tax_estimates: args.include_income_tax_estimates,
+    };
+    let input = match request.into_input() {
+        Ok(input) => input,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::exit(1);
+        }
     };
 
     let result = calculate(&input);

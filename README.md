@@ -56,7 +56,7 @@ cargo build --release
 Hourly example (40 hrs @ $30, weekly, first pay of year, with income tax estimates):
 
 ```bash
-cargo run -- calc \
+cargo run -p nanny_payroll_cli -- calc \
   --rate 30 \
   --hours 40 \
   --ytd 0 \
@@ -67,26 +67,34 @@ cargo run -- calc \
 Direct gross + YTD (to test caps):
 
 ```bash
-cargo run -- calc --gross 2500 --ytd 180000 --frequency biweekly --filing mfj
+cargo run -p nanny_payroll_cli -- calc --gross 2500 --ytd 180000 --frequency biweekly --filing mfj
 ```
 
 Overtime:
 
 ```bash
-cargo run -- calc --rate 25 --hours 35 --overtime-hours 8 --frequency weekly
+cargo run -p nanny_payroll_cli -- calc --rate 25 --hours 35 --overtime-hours 8 --frequency weekly
 ```
 
 ### Show rates
 
 ```bash
-cargo run -- rates
+cargo run -p nanny_payroll_cli -- rates
 ```
 
 ### As a library
 
 Add to your `Cargo.toml` and use `nanny_payroll::calculate`.
 
-See `src/lib.rs` for `PayrollInput`, `PayrollResult`, enums, etc.
+See `crates/core/src/lib.rs` for `PayrollInput`, `PayrollResult`, enums, etc. Front ends should go through `PayRequest` (`crates/core/src/request.rs`) so validation lives in one place.
+
+### Web app
+
+```bash
+cargo run -p nanny_payroll_server   # http://127.0.0.1:3000, PORT=... to change
+```
+
+`POST /api/calc` takes the same fields as the CLI as JSON (`gross`, `rate`, `hours`, `overtime_hours`, `ytd`, `frequency`: `weekly|bi_weekly|semi_monthly|monthly`, `filing`: `single|married_filing_jointly`, `include_income_tax_estimates`). Binds to loopback only; there is no auth.
 
 ## Example Output
 
@@ -110,8 +118,8 @@ Total employer cost:    $1341.00
 ## Development
 
 - `cargo test`
-- `cargo run -- ...`
-- Edit rates/brackets in `src/lib.rs` (clearly documented with sources)
+- `cargo run -p nanny_payroll_cli -- ...`
+- Edit rates/brackets in `crates/core/src/lib.rs` (clearly documented with sources)
 - The income tax estimate is intentionally simple. For production payroll use real tables or a service.
 
 ## Future / TODO (not implemented)

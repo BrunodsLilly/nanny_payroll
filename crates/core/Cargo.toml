@@ -1,0 +1,10 @@
+[package]
+name = "nanny_payroll"
+description = "Nanny payroll calculator for San Diego, CA (2026 rates): core tax logic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true }

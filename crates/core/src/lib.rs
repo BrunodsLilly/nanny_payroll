@@ -19,10 +19,15 @@
 //! - Federal brackets: IRS Rev Proc via CRS report 2026.
 //! - CA brackets: approximate from public summaries (use EDD 26meth*.pdf for production withholding).
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
+mod request;
+pub use request::{PayRequest, RequestError};
+
 /// Filing status for bracket calculations (affects std ded + bracket widths).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FilingStatus {
     Single,
     MarriedFilingJointly,
@@ -30,7 +35,8 @@ pub enum FilingStatus {
 }
 
 /// Pay frequency determines annualization factor for estimates and reporting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PayFrequency {
     Weekly,      // 52
     BiWeekly,    // 26
@@ -59,7 +65,7 @@ impl PayFrequency {
 }
 
 /// Input for a single pay period calculation.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PayrollInput {
     /// Gross wages for this pay period (regular + OT at applicable rates).
     pub gross_pay: f64,
@@ -73,7 +79,7 @@ pub struct PayrollInput {
 }
 
 /// Detailed breakdown of one pay period.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PayrollResult {
     pub gross: f64,
 

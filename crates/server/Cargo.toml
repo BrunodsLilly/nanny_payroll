@@ -1,0 +1,17 @@
+[package]
+name = "nanny_payroll_server"
+description = "HTTP server and web frontend for the nanny payroll calculator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "nanny_payroll_server"
+path = "src/main.rs"
+
+[dependencies]
+nanny_payroll = { workspace = true }
+serde = { workspace = true }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }

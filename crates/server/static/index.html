@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nanny payroll - San Diego, CA (2026)</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.4; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .75rem; }
+  label { display: flex; flex-direction: column; font-size: .85rem; gap: .2rem; }
+  input, select, button { font: inherit; padding: .4rem; }
+  .check { flex-direction: row; align-items: center; gap: .5rem; }
+  button { grid-column: 1 / -1; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+  td { padding: .25rem .5rem; border-bottom: 1px solid #8884; }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  th { text-align: left; padding-top: 1rem; }
+  tr.total td { font-weight: 600; }
+  #error { color: #c00; min-height: 1.4em; }
+  small { opacity: .7; }
+</style>
+</head>
+<body>
+<h1>Nanny payroll</h1>
+<p><small>San Diego, CA, 2026 rates. Estimates only, not tax or payroll advice. Enter either gross pay, or rate and hours.</small></p>
+
+<form id="f">
+  <label>Gross pay for period ($)<input name="gross" type="number" step="0.01" min="0"></label>
+  <label>Hourly rate ($)<input name="rate" type="number" step="0.01" min="0"></label>
+  <label>Regular hours<input name="hours" type="number" step="0.25" min="0" value="0"></label>
+  <label>Overtime hours (1.5x)<input name="overtime_hours" type="number" step="0.25" min="0" value="0"></label>
+  <label>Year-to-date gross before this period ($)<input name="ytd" type="number" step="0.01" min="0" value="0"></label>
+  <label>Pay frequency
+    <select name="frequency">
+      <option value="weekly">Weekly</option>
+      <option value="bi_weekly" selected>Bi-weekly</option>
+      <option value="semi_monthly">Semi-monthly</option>
+      <option value="monthly">Monthly</option>
+    </select>
+  </label>
+  <label>Filing status
+    <select name="filing">
+      <option value="single">Single</option>
+      <option value="married_filing_jointly">Married filing jointly</option>
+    </select>
+  </label>
+  <label class="check"><input name="include_income_tax_estimates" type="checkbox"> Include income tax estimates (rough)</label>
+  <button type="submit">Calculate</button>
+</form>
+
+<p id="error" role="alert"></p>
+<div id="out"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const money = (n) => "$" + n.toFixed(2);
+const num = (v) => (v === "" ? null : Number(v));
+
+function rows(title, items) {
+  const body = items
+    .filter(([, v, always]) => always || v !== 0)
+    .map(([k, v, , cls]) => `<tr class="${cls || ""}"><td>${k}</td><td>${money(v)}</td></tr>`)
+    .join("");
+  return `<tr><th colspan="2">${title}</th></tr>${body}`;
+}
+
+function render(r) {
+  $("#out").innerHTML = "<table>" +
+    rows("Employee", [
+      ["Gross pay", r.gross, true],
+      ["Social Security (6.2%)", r.ss_withheld, true],
+      ["Medicare (1.45%)", r.medicare_withheld, true],
+      ["Additional Medicare (0.9%)", r.addl_medicare_withheld],
+      ["CA SDI (1.3%)", r.sdi_withheld, true],
+      ["Est. federal income tax", r.estimated_fed_income_tax],
+      ["Est. CA income tax", r.estimated_ca_income_tax],
+      ["Total withheld", r.total_employee_withholdings, true, "total"],
+      ["Net pay", r.net_pay, true, "total"],
+    ]) +
+    rows("Employer", [
+      ["Social Security match", r.ss_employer, true],
+      ["Medicare match", r.medicare_employer, true],
+      ["FUTA", r.futa, true],
+      ["CA SUI", r.sui, true],
+      ["CA ETT", r.ett, true],
+      ["Total employer taxes", r.total_employer_taxes, true, "total"],
+      ["Total employer cost", r.total_employer_cost, true, "total"],
+    ]) + "</table>";
+}
+
+$("#f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#error").textContent = "";
+  const d = new FormData(e.target);
+  const body = {
+    gross: num(d.get("gross")),
+    rate: num(d.get("rate")),
+    hours: Number(d.get("hours") || 0),
+    overtime_hours: Number(d.get("overtime_hours") || 0),
+    ytd: Number(d.get("ytd") || 0),
+    frequency: d.get("frequency"),
+    filing: d.get("filing"),
+    include_income_tax_estimates: d.get("include_income_tax_estimates") === "on",
+  };
+  try {
+    const res = await fetch("/api/calc", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) { $("#out").innerHTML = ""; $("#error").textContent = data.error; return; }
+    render(data);
+  } catch (err) {
+    $("#error").textContent = "Request failed: " + err.message;
+  }
+});
+</script>
+</body>
+</html>
