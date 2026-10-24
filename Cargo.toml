@@ -1,0 +1,19 @@
+[package]
+name = "nanny_payroll"
+version = "0.1.0"
+edition = "2024"
+description = "Nanny payroll calculator for San Diego, CA (2026 rates): FICA, SDI, state/federal taxes, withholdings for household employers"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/BrunodsLilly/nanny_payroll"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+
+[lib]
+name = "nanny_payroll"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nanny_payroll"
+path = "src/main.rs"
