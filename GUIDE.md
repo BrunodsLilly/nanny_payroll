@@ -18,8 +18,9 @@ Cargo.toml                   workspace root (shared version/edition/deps)
 crates/core/src/lib.rs       ALL domain logic: rates, brackets, types, calculate(), tests
 crates/core/src/request.rs  PayRequest: validation + hourly-to-gross, shared by every front end
 crates/cli/src/main.rs      CLI only: clap args -> PayRequest -> print
-crates/server/src/main.rs   axum server: JSON -> PayRequest -> JSON
-crates/server/static/        index.html frontend, embedded into the binary
+crates/server/src/main.rs   axum routes: / (fetch page), /api/calc (JSON), /htmx, /htmx/calc (HTML fragment)
+crates/server/src/htmx.rs   form parsing + HTML fragment rendering for htmx
+crates/server/static/        index.html (fetch), htmx.html (htmx demo), vendored htmx.min.js; all embedded in the binary
 README.md         user-facing usage and disclaimers
 GUIDE.md          this file
 ```

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nanny payroll (htmx demo)</title>
+<script src="/static/htmx.min.js"></script>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.4; }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .75rem; }
+  label { display: flex; flex-direction: column; font-size: .85rem; gap: .2rem; }
+  input, select { font: inherit; padding: .4rem; }
+  .check { flex-direction: row; align-items: center; gap: .5rem; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+  td { padding: .25rem .5rem; border-bottom: 1px solid #8884; }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  th { text-align: left; padding-top: 1rem; }
+  tr.total td { font-weight: 600; }
+  .error { color: #c00; }
+  small { opacity: .7; }
+  /* htmx adds .htmx-request to the element that issued the request */
+  #spinner { opacity: 0; transition: opacity .2s; }
+  .htmx-request #spinner, #spinner.htmx-request { opacity: 1; }
+  #out.htmx-request { opacity: .5; transition: opacity .2s; }
+</style>
+</head>
+<body>
+<h1>Nanny payroll <small>htmx demo</small></h1>
+<p><small>
+  No JavaScript of ours: the form posts to <code>/htmx/calc</code> and the server returns an HTML
+  fragment that htmx swaps into the page. Results update as you type.
+  <a href="/">Plain fetch() version</a>.
+</small></p>
+
+<!--
+  hx-post       : where to send the form
+  hx-trigger    : recalculate on any input change (debounced) and on submit
+  hx-target     : element whose content is replaced by the response
+  hx-indicator  : element that gets .htmx-request while the request is in flight
+-->
+<form id="f"
+      hx-post="/htmx/calc"
+      hx-trigger="input changed delay:300ms, change, submit"
+      hx-target="#out"
+      hx-indicator="#spinner">
+  <label>Gross pay for period ($)<input name="gross" type="number" step="0.01" min="0"></label>
+  <label>Hourly rate ($)<input name="rate" type="number" step="0.01" min="0" value="30"></label>
+  <label>Regular hours<input name="hours" type="number" step="0.25" min="0" value="40"></label>
+  <label>Overtime hours (1.5x)<input name="overtime_hours" type="number" step="0.25" min="0" value="0"></label>
+  <label>Year-to-date gross before this period ($)<input name="ytd" type="number" step="0.01" min="0" value="0"></label>
+  <label>Pay frequency
+    <select name="frequency">
+      <option value="weekly" selected>Weekly</option>
+      <option value="bi_weekly">Bi-weekly</option>
+      <option value="semi_monthly">Semi-monthly</option>
+      <option value="monthly">Monthly</option>
+    </select>
+  </label>
+  <label>Filing status
+    <select name="filing">
+      <option value="single">Single</option>
+      <option value="married_filing_jointly">Married filing jointly</option>
+    </select>
+  </label>
+  <label class="check"><input name="include_income_tax_estimates" type="checkbox"> Include income tax estimates (rough)</label>
+  <span id="spinner"><small>calculating...</small></span>
+</form>
+
+<!-- hx-trigger="load" fills the result on first page load, using the form's defaults -->
+<div id="out"
+     hx-post="/htmx/calc"
+     hx-trigger="load"
+     hx-include="#f"></div>
+</body>
+</html>

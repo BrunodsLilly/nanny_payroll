@@ -1,6 +1,8 @@
+mod htmx;
+
 use axum::{
     Json, Router,
-    http::StatusCode,
+    http::{StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
@@ -8,6 +10,9 @@ use nanny_payroll::{PayRequest, calculate};
 use serde::Serialize;
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
+const HTMX_HTML: &str = include_str!("../static/htmx.html");
+// Vendored (htmx 2.0.4, 0BSD; see static/htmx.LICENSE) so the demo works offline.
+const HTMX_JS: &str = include_str!("../static/htmx.min.js");
 
 #[derive(Serialize)]
 struct ErrorBody {
@@ -30,6 +35,12 @@ fn app() -> Router {
     Router::new()
         .route("/", get(|| async { Html(INDEX_HTML) }))
         .route("/api/calc", post(calc))
+        .route("/htmx", get(|| async { Html(HTMX_HTML) }))
+        .route("/htmx/calc", post(htmx::calc))
+        .route(
+            "/static/htmx.min.js",
+            get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], HTMX_JS) }),
+        )
 }
 
 #[tokio::main]

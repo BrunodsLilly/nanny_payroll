@@ -96,6 +96,8 @@ cargo run -p nanny_payroll_server   # http://127.0.0.1:3000, PORT=... to change
 
 `POST /api/calc` takes the same fields as the CLI as JSON (`gross`, `rate`, `hours`, `overtime_hours`, `ytd`, `frequency`: `weekly|bi_weekly|semi_monthly|monthly`, `filing`: `single|married_filing_jointly`, `include_income_tax_estimates`). Binds to loopback only; there is no auth.
 
+**htmx demo:** open http://127.0.0.1:3000/htmx. The form posts to `POST /htmx/calc` (form-encoded) and the server returns an HTML fragment that htmx swaps into the page; results update as you type. htmx 2.0.4 is vendored in `crates/server/static/htmx.min.js` (0BSD), so it works offline. Validation errors come back as a 200 with an error fragment, because htmx does not swap 4xx responses by default.
+
 ## Example Output
 
 ```
