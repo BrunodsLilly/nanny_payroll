@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-use crate::{FilingStatus, PayFrequency, PayrollInput};
+use crate::{FilingStatus, PayFrequency, PayrollInput, Rates, RatesError};
 
 /// California daily/weekly overtime is not modeled; this is a flat multiplier.
 const OVERTIME_MULTIPLIER: f64 = 1.5;
@@ -23,6 +23,8 @@ pub struct PayRequest {
     pub frequency: Option<PayFrequency>,
     pub filing: Option<FilingStatus>,
     pub include_income_tax_estimates: bool,
+    /// Rate overrides. A JSON object may be partial; omitted fields use the 2026 defaults.
+    pub rates: Option<Rates>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -31,6 +33,7 @@ pub enum RequestError {
     NotFinite(&'static str),
     Negative(&'static str),
     NonPositiveGross,
+    Rates(RatesError),
 }
 
 impl fmt::Display for RequestError {
@@ -40,6 +43,7 @@ impl fmt::Display for RequestError {
             Self::NotFinite(n) => write!(f, "{n} must be a finite number"),
             Self::Negative(n) => write!(f, "{n} must not be negative"),
             Self::NonPositiveGross => write!(f, "gross pay must be positive"),
+            Self::Rates(e) => write!(f, "{e}"),
         }
     }
 }
@@ -58,7 +62,7 @@ fn check(name: &'static str, v: f64) -> Result<f64, RequestError> {
 
 impl PayRequest {
     /// Validate and convert to the calculator's input.
-    /// Defaults: bi-weekly, single.
+    /// Defaults: bi-weekly, single, `Rates::default()` (2026 California).
     pub fn into_input(self) -> Result<PayrollInput, RequestError> {
         let ytd = check("ytd", self.ytd)?;
         let gross = match (self.gross, self.rate) {
@@ -74,12 +78,15 @@ impl PayRequest {
         if gross <= 0.0 {
             return Err(RequestError::NonPositiveGross);
         }
+        let rates = self.rates.unwrap_or_default();
+        rates.validate().map_err(RequestError::Rates)?;
         Ok(PayrollInput {
             gross_pay: gross,
             ytd_gross_before: ytd,
             filing_status: self.filing.unwrap_or(FilingStatus::Single),
             pay_frequency: self.frequency.unwrap_or(PayFrequency::BiWeekly),
             include_income_tax_estimates: self.include_income_tax_estimates,
+            rates,
         })
     }
 }
@@ -131,5 +138,10 @@ mod tests {
             r(PayRequest { gross: Some(0.0), ..Default::default() }),
             RequestError::NonPositiveGross
         );
+        let bad_rates = Rates { sui_rate: 3.4, ..Rates::default() };
+        assert!(matches!(
+            r(PayRequest { gross: Some(100.0), rates: Some(bad_rates), ..Default::default() }),
+            RequestError::Rates(_)
+        ));
     }
 }

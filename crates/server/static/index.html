@@ -65,14 +65,19 @@ function rows(title, items) {
   return `<tr><th colspan="2">${title}</th></tr>${body}`;
 }
 
+const pct = (x) => `${Math.round(x * 1e6) / 1e4}%`;
+const usd0 = (x) => `$${Math.round(x).toLocaleString("en-US")}`;
+
 function render(r) {
+  const t = r.rates;
+  const futa = t.futa_rate - (t.futa_max_credit - t.futa_credit_reduction);
   $("#out").innerHTML = "<table>" +
     rows("Employee", [
       ["Gross pay", r.gross, true],
-      ["Social Security (6.2%)", r.ss_withheld, true],
-      ["Medicare (1.45%)", r.medicare_withheld, true],
-      ["Additional Medicare (0.9%)", r.addl_medicare_withheld],
-      ["CA SDI (1.3%)", r.sdi_withheld, true],
+      [`Social Security (${pct(t.ss_rate)})`, r.ss_withheld, true],
+      [`Medicare (${pct(t.medicare_rate)})`, r.medicare_withheld, true],
+      [`Additional Medicare (${pct(t.addl_medicare_rate)})`, r.addl_medicare_withheld],
+      [`CA SDI (${pct(t.sdi_rate)})`, r.sdi_withheld, true],
       ["Est. federal income tax", r.estimated_fed_income_tax],
       ["Est. CA income tax", r.estimated_ca_income_tax],
       ["Total withheld", r.total_employee_withholdings, true, "total"],
@@ -81,9 +86,9 @@ function render(r) {
     rows("Employer", [
       ["Social Security match", r.ss_employer, true],
       ["Medicare match", r.medicare_employer, true],
-      ["FUTA", r.futa, true],
-      ["CA SUI", r.sui, true],
-      ["CA ETT", r.ett, true],
+      [`FUTA (${pct(futa)} on first ${usd0(t.futa_wage_base)})`, r.futa, true],
+      [`CA SUI (${pct(t.sui_rate)} on first ${usd0(t.ca_ui_wage_base)})`, r.sui, true],
+      [`CA ETT (${pct(t.ett_rate)} on first ${usd0(t.ca_ui_wage_base)})`, r.ett, true],
       ["Total employer taxes", r.total_employer_taxes, true, "total"],
       ["Total employer cost", r.total_employer_cost, true, "total"],
     ]) + "</table>";

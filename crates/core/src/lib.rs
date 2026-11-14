@@ -4,25 +4,27 @@
 //! - FICA (SS + Medicare) split employee/employer with wage base
 //! - CA SDI (employee, uncapped)
 //! - CA SUI + ETT (employer, on first $7k)
-//! - FUTA (employer, effective 0.6% on first $7k)
+//! - FUTA (employer, on first $7k; California 2026 effective 2.1% after the 1.5% credit reduction)
 //! - Estimated FIT and CA PIT using annualized bracket method (approximation)
 //!
-//! IMPORTANT: 
+//! Payroll tax rates and wage bases are data (`Rates`, in `rates.rs`), defaulting to 2026
+//! California and overridable per call, so a new year or an EDD-assigned SUI rate needs no code change.
+//!
+//! IMPORTANT:
 //! - Federal income tax withholding is OPTIONAL for household employers unless employee requests it via W-4.
 //! - Use official IRS Pub 15-T and CA EDD withholding schedules (Method A/B) for exact withholding amounts.
 //! - This is an estimation tool. Not tax, legal, or payroll advice. Verify rates annually. Consult a tax professional or payroll service.
 //! - San Diego has no additional local income tax withholding for household employees.
 //!
-//! Sources (as of research Oct 2026):
-//! - IRS Pub 926 (2026): SS base $184,500, FICA rates, $3k threshold, FUTA $7k @0.6% eff.
-//! - EDD: SDI 1.3% uncapped 2026, new employer UI 3.4% + ETT 0.1% on $7k.
-//! - Federal brackets: IRS Rev Proc via CRS report 2026.
-//! - CA brackets: approximate from public summaries (use EDD 26meth*.pdf for production withholding).
+//! Sources: see `rates.rs` field docs; federal brackets from IRS Rev Proc via CRS report 2026;
+//! CA brackets approximate from public summaries (use EDD 26methb.pdf for production withholding).
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+mod rates;
 mod request;
+pub use rates::{Rates, RatesError, dollars, pct};
 pub use request::{PayRequest, RequestError};
 
 /// Filing status for bracket calculations (affects std ded + bracket widths).
@@ -76,6 +78,8 @@ pub struct PayrollInput {
     /// If true, estimate and include income tax withholdings in the breakdown.
     /// (Default false because FIT is optional for household employers.)
     pub include_income_tax_estimates: bool,
+    /// Payroll tax rates and wage bases; `Rates::default()` is 2026 California.
+    pub rates: Rates,
 }
 
 /// Detailed breakdown of one pay period.
@@ -103,51 +107,50 @@ pub struct PayrollResult {
 
     pub total_employer_taxes: f64,
     pub total_employer_cost: f64, // gross + employer taxes
+
+    /// Rates this result was computed with.
+    pub rates: Rates,
 }
 
 impl fmt::Display for PayrollResult {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "Gross pay:              ${:.2}", self.gross)?;
+        let r = &self.rates;
+        let line = |f: &mut fmt::Formatter<'_>, label: String, v: f64| {
+            writeln!(f, "{:<34}${:.2}", format!("{label}:"), v)
+        };
+        line(f, "Gross pay".into(), self.gross)?;
         writeln!(f, "\n--- Employee withholdings ---")?;
-        writeln!(f, "Social Security (6.2%): ${:.2}", self.ss_withheld)?;
-        writeln!(f, "Medicare (1.45%):       ${:.2}", self.medicare_withheld)?;
+        line(f, format!("Social Security ({})", pct(r.ss_rate)), self.ss_withheld)?;
+        line(f, format!("Medicare ({})", pct(r.medicare_rate)), self.medicare_withheld)?;
         if self.addl_medicare_withheld > 0.0 {
-            writeln!(f, "Add'l Medicare (0.9%):  ${:.2}", self.addl_medicare_withheld)?;
+            line(f, format!("Add'l Medicare ({})", pct(r.addl_medicare_rate)), self.addl_medicare_withheld)?;
         }
-        writeln!(f, "CA SDI (1.3%):          ${:.2}", self.sdi_withheld)?;
+        line(f, format!("CA SDI ({})", pct(r.sdi_rate)), self.sdi_withheld)?;
         if self.estimated_fed_income_tax > 0.0 || self.estimated_ca_income_tax > 0.0 {
-            writeln!(f, "Est. Fed income tax:    ${:.2}", self.estimated_fed_income_tax)?;
-            writeln!(f, "Est. CA income tax:     ${:.2}", self.estimated_ca_income_tax)?;
+            line(f, "Est. Fed income tax".into(), self.estimated_fed_income_tax)?;
+            line(f, "Est. CA income tax".into(), self.estimated_ca_income_tax)?;
         }
-        writeln!(f, "Total withheld:         ${:.2}", self.total_employee_withholdings)?;
-        writeln!(f, "Net pay:                ${:.2}", self.net_pay)?;
+        line(f, "Total withheld".into(), self.total_employee_withholdings)?;
+        line(f, "Net pay".into(), self.net_pay)?;
         writeln!(f, "\n--- Employer liabilities ---")?;
-        writeln!(f, "SS (6.2% match):        ${:.2}", self.ss_employer)?;
-        writeln!(f, "Medicare (1.45% match): ${:.2}", self.medicare_employer)?;
-        writeln!(f, "FUTA (0.6% on first $7k): ${:.2}", self.futa)?;
-        writeln!(f, "CA SUI (3.4% on first $7k): ${:.2}", self.sui)?;
-        writeln!(f, "CA ETT (0.1% on first $7k): ${:.2}", self.ett)?;
-        writeln!(f, "Total employer taxes:   ${:.2}", self.total_employer_taxes)?;
-        writeln!(f, "\nTotal employer cost:    ${:.2}", self.total_employer_cost)
+        line(f, format!("SS ({} match)", pct(r.ss_rate)), self.ss_employer)?;
+        line(f, format!("Medicare ({} match)", pct(r.medicare_rate)), self.medicare_employer)?;
+        line(
+            f,
+            format!("FUTA ({} on first {})", pct(r.futa_effective_rate()), dollars(r.futa_wage_base)),
+            self.futa,
+        )?;
+        line(f, format!("CA SUI ({} on first {})", pct(r.sui_rate), dollars(r.ca_ui_wage_base)), self.sui)?;
+        line(f, format!("CA ETT ({} on first {})", pct(r.ett_rate), dollars(r.ca_ui_wage_base)), self.ett)?;
+        line(f, "Total employer taxes".into(), self.total_employer_taxes)?;
+        writeln!(f)?;
+        line(f, "Total employer cost".into(), self.total_employer_cost)
     }
 }
 
-// ================== 2026 RATES (San Diego / CA household employer) ==================
+// ================== INCOME TAX ESTIMATE CONSTANTS ==================
+// Payroll tax rates and wage bases live in `rates.rs` (configurable).
 
-const SS_EMPLOYEE_RATE: f64 = 0.062;
-const SS_EMPLOYER_RATE: f64 = 0.062;
-const MEDICARE_RATE: f64 = 0.0145;
-const ADDL_MEDICARE_RATE: f64 = 0.009;
-const SS_WAGE_BASE: f64 = 184_500.0;
-
-const SDI_RATE: f64 = 0.013; // CA employee, uncapped 2026
-
-// Employer side (new employer rates)
-const FUTA_EFFECTIVE_RATE: f64 = 0.006; // after state credit
-
-const SUI_RATE: f64 = 0.034; // CA new employer
-const ETT_RATE: f64 = 0.001;
-const CA_WAGE_BASE: f64 = 7_000.0; // for UI/ETT/FUTA
 // Federal 2026 std deduction (approx for annualized estimate)
 const FED_STD_DED_SINGLE: f64 = 16_100.0;
 const FED_STD_DED_MFJ: f64 = 32_200.0;
@@ -277,59 +280,37 @@ fn estimate_period_income_tax(
     per_period.min(period_gross * 0.35) // safety
 }
 
-/// Calculate SS portion subject to tax this period (respects wage base).
-fn calc_ss_this_period(gross: f64, ytd_before: f64) -> f64 {
-    let ytd_total = ytd_before + gross;
-    if ytd_before >= SS_WAGE_BASE {
-        0.0
-    } else if ytd_total > SS_WAGE_BASE {
-        (SS_WAGE_BASE - ytd_before).max(0.0)
-    } else {
-        gross
-    }
+/// Portion of this period's gross that falls under an annual wage base.
+fn taxable_under_base(gross: f64, ytd_before: f64, base: f64) -> f64 {
+    (base - ytd_before).clamp(0.0, gross)
 }
 
 /// Main calculation entry point.
 pub fn calculate(input: &PayrollInput) -> PayrollResult {
+    let r = &input.rates;
     let gross = input.gross_pay.max(0.0);
     let ytd = input.ytd_gross_before.max(0.0);
     let periods = input.pay_frequency.periods_per_year();
 
     // === FICA - Social Security ===
-    let ss_taxable = calc_ss_this_period(gross, ytd);
-    let ss_withheld = ss_taxable * SS_EMPLOYEE_RATE;
-    let ss_employer = ss_taxable * SS_EMPLOYER_RATE;
+    let ss_taxable = taxable_under_base(gross, ytd, r.ss_wage_base);
+    let ss_withheld = ss_taxable * r.ss_rate;
+    let ss_employer = ss_taxable * r.ss_rate;
 
-    // === Medicare (uncapped) + Add'l (employee only, over $200k) ===
-    let medicare_withheld = gross * MEDICARE_RATE;
-    let medicare_employer = gross * MEDICARE_RATE;
-
-    // Add'l Medicare starts at $200k YTD (single threshold used; MFJ is $250k but simplified)
-    let ytd_total = ytd + gross;
-    let prev_ytd = ytd;
-    let addl_threshold = 200_000.0;
-    let addl_taxable = if prev_ytd >= addl_threshold {
-        gross
-    } else if ytd_total > addl_threshold {
-        ytd_total - addl_threshold
-    } else {
-        0.0
-    };
-    let addl_medicare_withheld = addl_taxable * ADDL_MEDICARE_RATE;
+    // === Medicare (uncapped) + Add'l (employee only, over threshold) ===
+    let medicare_withheld = gross * r.medicare_rate;
+    let medicare_employer = gross * r.medicare_rate;
+    let addl_taxable = gross - taxable_under_base(gross, ytd, r.addl_medicare_threshold);
+    let addl_medicare_withheld = addl_taxable * r.addl_medicare_rate;
 
     // === CA SDI (uncapped since 2024) ===
-    let sdi_withheld = gross * SDI_RATE;
+    let sdi_withheld = gross * r.sdi_rate;
 
-    // === Employer unemployment taxes (FUTA / SUI / ETT) on first $7k YTD ===
-    let ui_taxable = if ytd >= CA_WAGE_BASE {
-        0.0
-    } else {
-        let remaining = (CA_WAGE_BASE - ytd).max(0.0);
-        gross.min(remaining)
-    };
-    let futa = ui_taxable * FUTA_EFFECTIVE_RATE;
-    let sui = ui_taxable * SUI_RATE;
-    let ett = ui_taxable * ETT_RATE;
+    // === Employer unemployment taxes; FUTA and CA UI have separate bases ===
+    let futa = taxable_under_base(gross, ytd, r.futa_wage_base) * r.futa_effective_rate();
+    let ui_taxable = taxable_under_base(gross, ytd, r.ca_ui_wage_base);
+    let sui = ui_taxable * r.sui_rate;
+    let ett = ui_taxable * r.ett_rate;
 
     // === Income tax estimates (optional) ===
     let (est_fed, est_ca) = if input.include_income_tax_estimates {
@@ -383,6 +364,7 @@ pub fn calculate(input: &PayrollInput) -> PayrollResult {
         ett,
         total_employer_taxes,
         total_employer_cost: total_cost,
+        rates: r.clone(),
     }
 }
 
@@ -390,35 +372,59 @@ pub fn calculate(input: &PayrollInput) -> PayrollResult {
 mod tests {
     use super::*;
 
-    #[test]
-    fn basic_weekly_no_ytd() {
-        let input = PayrollInput {
-            gross_pay: 1000.0,
-            ytd_gross_before: 0.0,
+    fn input(gross: f64, ytd: f64) -> PayrollInput {
+        PayrollInput {
+            gross_pay: gross,
+            ytd_gross_before: ytd,
             filing_status: FilingStatus::Single,
             pay_frequency: PayFrequency::Weekly,
             include_income_tax_estimates: false,
-        };
-        let r = calculate(&input);
+            rates: Rates::default(),
+        }
+    }
+
+    #[test]
+    fn basic_weekly_no_ytd() {
+        let r = calculate(&input(1000.0, 0.0));
         assert!((r.ss_withheld - 62.0).abs() < 0.01);
         assert!((r.sdi_withheld - 13.0).abs() < 0.01);
         assert!((r.ss_employer - 62.0).abs() < 0.01);
-        assert!(r.futa > 0.0); // first dollars
         assert_eq!(r.gross, 1000.0);
     }
 
     #[test]
     fn ss_cap_respected() {
-        let input = PayrollInput {
-            gross_pay: 5000.0,
-            ytd_gross_before: 183_000.0,
-            filing_status: FilingStatus::Single,
-            pay_frequency: PayFrequency::Weekly,
-            include_income_tax_estimates: false,
-        };
-        let r = calculate(&input);
+        let r = calculate(&input(5000.0, 183_000.0));
         // only 1,500 of the 5k is under base
         assert!((r.ss_withheld - 1500.0 * 0.062).abs() < 0.01);
         assert!((r.ss_employer - 1500.0 * 0.062).abs() < 0.01);
+    }
+
+    /// California 2026: FUTA 2.1% (1.5% credit reduction) on the first $7,000 = $147/year,
+    /// split correctly when a paycheck crosses the base.
+    #[test]
+    fn futa_and_ca_ui_cross_their_bases() {
+        let r = calculate(&input(1080.0, 6_480.0)); // $520 left under both bases
+        assert!((r.futa - 520.0 * 0.021).abs() < 1e-9);
+        assert!((r.sui - 520.0 * 0.034).abs() < 1e-9);
+        assert!((r.ett - 520.0 * 0.001).abs() < 1e-9);
+        let after = calculate(&input(1080.0, 7_560.0));
+        assert_eq!((after.futa, after.sui, after.ett), (0.0, 0.0, 0.0));
+    }
+
+    /// FUTA and CA UI bases are independent: raising one must not move the other.
+    #[test]
+    fn overridden_rates_are_used() {
+        let mut i = input(1000.0, 7_000.0);
+        i.rates = Rates {
+            futa_credit_reduction: 0.0,
+            sui_rate: 0.027,
+            ca_ui_wage_base: 8_000.0,
+            ..Rates::default()
+        };
+        let r = calculate(&i);
+        assert_eq!(r.futa, 0.0); // FUTA base still $7,000
+        assert!((r.sui - 1000.0 * 0.027).abs() < 1e-9);
+        assert_eq!(r.rates.sui_rate, 0.027);
     }
 }

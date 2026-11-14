@@ -3,11 +3,16 @@
 //! Same pipeline as the JSON API and the CLI:
 //! form -> `PayRequest` -> `into_input()` -> `calculate()`; only the rendering differs.
 
+use std::sync::Arc;
+
 use axum::{
     Form,
+    extract::State,
     response::{Html, IntoResponse, Response},
 };
-use nanny_payroll::{FilingStatus, PayFrequency, PayRequest, PayrollResult, calculate};
+use nanny_payroll::{
+    FilingStatus, PayFrequency, PayRequest, PayrollResult, Rates, calculate, dollars, pct,
+};
 use serde::Deserialize;
 
 /// Browsers submit every field as a string, and empty inputs arrive as `""`,
@@ -37,7 +42,7 @@ fn parse_opt(name: &str, s: &str) -> Result<Option<f64>, String> {
 }
 
 impl CalcForm {
-    fn into_request(self) -> Result<PayRequest, String> {
+    fn into_request(self, rates: &Rates) -> Result<PayRequest, String> {
         Ok(PayRequest {
             gross: parse_opt("gross", &self.gross)?,
             rate: parse_opt("rate", &self.rate)?,
@@ -47,15 +52,16 @@ impl CalcForm {
             frequency: self.frequency,
             filing: self.filing,
             include_income_tax_estimates: self.include_income_tax_estimates.is_some(),
+            rates: Some(rates.clone()),
         })
     }
 }
 
 /// POST /htmx/calc. Always 200: htmx does not swap 4xx/5xx responses by default,
 /// and validation errors are meant to be shown in the page.
-pub async fn calc(Form(form): Form<CalcForm>) -> Response {
+pub async fn calc(State(rates): State<Arc<Rates>>, Form(form): Form<CalcForm>) -> Response {
     let outcome = form
-        .into_request()
+        .into_request(&rates)
         .and_then(|r| r.into_input().map_err(|e| e.to_string()))
         .map(|input| calculate(&input));
     match outcome {
@@ -87,13 +93,17 @@ fn optional_row(label: &str, v: f64) -> String {
 }
 
 pub fn render_result(r: &PayrollResult) -> String {
+    let rt = &r.rates;
     let mut h = String::from("<table>");
     h.push_str(r#"<tr><th colspan="2">Employee</th></tr>"#);
     h.push_str(&row("Gross pay", r.gross, ""));
-    h.push_str(&row("Social Security (6.2%)", r.ss_withheld, ""));
-    h.push_str(&row("Medicare (1.45%)", r.medicare_withheld, ""));
-    h.push_str(&optional_row("Additional Medicare (0.9%)", r.addl_medicare_withheld));
-    h.push_str(&row("CA SDI (1.3%)", r.sdi_withheld, ""));
+    h.push_str(&row(&format!("Social Security ({})", pct(rt.ss_rate)), r.ss_withheld, ""));
+    h.push_str(&row(&format!("Medicare ({})", pct(rt.medicare_rate)), r.medicare_withheld, ""));
+    h.push_str(&optional_row(
+        &format!("Additional Medicare ({})", pct(rt.addl_medicare_rate)),
+        r.addl_medicare_withheld,
+    ));
+    h.push_str(&row(&format!("CA SDI ({})", pct(rt.sdi_rate)), r.sdi_withheld, ""));
     h.push_str(&optional_row("Est. federal income tax", r.estimated_fed_income_tax));
     h.push_str(&optional_row("Est. CA income tax", r.estimated_ca_income_tax));
     h.push_str(&row("Total withheld", r.total_employee_withholdings, "total"));
@@ -101,9 +111,21 @@ pub fn render_result(r: &PayrollResult) -> String {
     h.push_str(r#"<tr><th colspan="2">Employer</th></tr>"#);
     h.push_str(&row("Social Security match", r.ss_employer, ""));
     h.push_str(&row("Medicare match", r.medicare_employer, ""));
-    h.push_str(&row("FUTA", r.futa, ""));
-    h.push_str(&row("CA SUI", r.sui, ""));
-    h.push_str(&row("CA ETT", r.ett, ""));
+    h.push_str(&row(
+        &format!("FUTA ({} on first {})", pct(rt.futa_effective_rate()), dollars(rt.futa_wage_base)),
+        r.futa,
+        "",
+    ));
+    h.push_str(&row(
+        &format!("CA SUI ({} on first {})", pct(rt.sui_rate), dollars(rt.ca_ui_wage_base)),
+        r.sui,
+        "",
+    ));
+    h.push_str(&row(
+        &format!("CA ETT ({} on first {})", pct(rt.ett_rate), dollars(rt.ca_ui_wage_base)),
+        r.ett,
+        "",
+    ));
     h.push_str(&row("Total employer taxes", r.total_employer_taxes, "total"));
     h.push_str(&row("Total employer cost", r.total_employer_cost, "total"));
     h.push_str("</table>");
@@ -120,7 +142,7 @@ mod tests {
 
     #[test]
     fn empty_strings_are_none_not_errors() {
-        let req = CalcForm { rate: "25".into(), ..Default::default() }.into_request().unwrap();
+        let req = CalcForm { rate: "25".into(), ..Default::default() }.into_request(&Rates::default()).unwrap();
         assert_eq!(req.gross, None);
         assert_eq!(req.rate, Some(25.0));
         assert_eq!(req.hours, 0.0);
@@ -128,15 +150,16 @@ mod tests {
 
     #[test]
     fn garbage_number_reports_field() {
-        let e = form("12abc").into_request().unwrap_err();
+        let e = form("12abc").into_request(&Rates::default()).unwrap_err();
         assert_eq!(e, "gross must be a number");
     }
 
     #[test]
     fn checkbox_presence_means_true() {
         let on = CalcForm { include_income_tax_estimates: Some("on".into()), ..Default::default() };
-        assert!(on.into_request().unwrap().include_income_tax_estimates);
-        assert!(!CalcForm::default().into_request().unwrap().include_income_tax_estimates);
+        let rates = Rates::default();
+        assert!(on.into_request(&rates).unwrap().include_income_tax_estimates);
+        assert!(!CalcForm::default().into_request(&rates).unwrap().include_income_tax_estimates);
     }
 
     #[test]
