@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1f4d3a">
+<title>Nanny payroll</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="boot.js"></script>
+</head>
+<body>
+<header class="no-print">
+  <h1><a href="#/">Nanny payroll</a></h1>
+  <nav>
+    <a href="#/">Pay</a>
+    <a href="#/history">History</a>
+    <a href="#/year">Year</a>
+    <a href="#/settings">Settings</a>
+    <a href="#/backup">Backup</a>
+    <a href="#/about">About</a>
+  </nav>
+</header>
+<div id="flash" class="no-print"></div>
+<main id="app"><p class="muted">Loading…</p></main>
+<noscript><p>This page needs JavaScript and WebAssembly. Nothing you enter leaves your browser.</p></noscript>
+<footer class="no-print muted small">Data stays in this browser. Not tax advice.</footer>
+</body>
+</html>

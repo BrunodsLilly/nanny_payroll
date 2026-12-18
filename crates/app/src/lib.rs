@@ -1,0 +1,13 @@
+//! Nanny payroll application layer: use cases ([`Payroll`]) and ports ([`ports`]).
+//! Knows nothing about browsers, files or terminals.
+
+pub mod backup;
+pub mod csv;
+pub mod ports;
+pub mod profile;
+pub mod service;
+
+pub use backup::Backup;
+pub use ports::{Clock, IdGenerator, PayRunStore, SettingsStore, StoreError};
+pub use profile::Profile;
+pub use service::{AppError, ImportReport, Payroll};

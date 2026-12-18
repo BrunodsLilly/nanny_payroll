@@ -1,0 +1,47 @@
+{
+  "year": 2026,
+  "sources": [
+    "IRS Pub 15-T (2026), percentage method, 2020+ Form W-4, single, standard withholding",
+    "IRS Pub 926 (2026); SSA 2026 wage base",
+    "EDD DE 44 (2026), Method B exact calculation",
+    "EDD DE 202 / DE 8829 (2026): SDI, UI, ETT",
+    "DOL 2026 FUTA credit reductions: California 1.5%",
+    "City of San Diego minimum wage and earned sick leave (2026)"
+  ],
+  "social_security_bp": 620,
+  "social_security_wage_base": 18450000,
+  "medicare_bp": 145,
+  "sdi_bp": 130,
+  "federal": {
+    "annual_adjustment": 860000,
+    "brackets": [
+      { "over": 750000, "bp": 1000 },
+      { "over": 1990000, "bp": 1200 },
+      { "over": 5790000, "bp": 2200 },
+      { "over": 11320000, "bp": 2400 },
+      { "over": 20927500, "bp": 3200 },
+      { "over": 26372500, "bp": 3500 },
+      { "over": 64810000, "bp": 3700 }
+    ]
+  },
+  "california": {
+    "low_income_exemption": [1889600, 3779100],
+    "standard_deduction": [570600, 1141200],
+    "allowance_credit": 16830,
+    "brackets": [
+      { "over": 0, "bp": 110 },
+      { "over": 1107900, "bp": 220 },
+      { "over": 2626400, "bp": 440 },
+      { "over": 4145200, "bp": 660 },
+      { "over": 5754200, "bp": 880 },
+      { "over": 7272400, "bp": 1023 }
+    ]
+  },
+  "futa_bp": 210,
+  "futa_wage_base": 700000,
+  "ca_ui_default_bp": 340,
+  "ca_ett_bp": 10,
+  "ca_ui_wage_base": 700000,
+  "minimum_wage_hourly": 1775,
+  "sick_leave_hours_worked_per_hour": 30
+}

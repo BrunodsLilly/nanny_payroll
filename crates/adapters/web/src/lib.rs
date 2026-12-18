@@ -1,0 +1,368 @@
+//! Driving adapter: the payroll core in the browser. Hash routes render Maud HTML into
+//! `#app`; one delegated listener per event type turns form submits and clicks into use-case
+//! calls. Storage is the IndexedDB adapter; the clock and ids come from the browser.
+
+mod forms;
+mod platform;
+mod views;
+
+use maud::Html;
+use nanny_app::{AppError, Payroll};
+use nanny_domain::{PayRun, WeekInput, YearSummary, years_with_runs};
+use nanny_store_indexeddb::IndexedDbStore;
+use platform::{BrowserClock, BrowserIds, by_id, confirm, document, go, hash, set_html};
+use std::cell::RefCell;
+use std::rc::Rc;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{Event, HtmlFormElement, HtmlInputElement};
+
+type App = Payroll<IndexedDbStore, IndexedDbStore, BrowserClock, BrowserIds>;
+
+thread_local! {
+    static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
+}
+
+fn app() -> Rc<App> {
+    APP.with(|a| a.borrow().clone()).expect("app started")
+}
+
+#[wasm_bindgen(start)]
+pub fn start() {
+    spawn_local(async {
+        match IndexedDbStore::open().await {
+            Ok(store) => {
+                let app = Payroll::new(store.clone(), store, BrowserClock, BrowserIds);
+                APP.with(|a| *a.borrow_mut() = Some(Rc::new(app)));
+                platform::request_persistent_storage();
+                listen();
+                route().await;
+            }
+            Err(e) => set_html(
+                "app",
+                &views::error(&format!("{e}. This page needs browser storage to work."))
+                    .into_string(),
+            ),
+        }
+    });
+}
+
+fn on(event: &str, f: impl Fn(Event) + 'static) {
+    let cb = Closure::<dyn Fn(Event)>::new(f);
+    let _ = document().add_event_listener_with_callback(event, cb.as_ref().unchecked_ref());
+    cb.forget();
+}
+
+fn listen() {
+    let win = platform::window();
+    let cb = Closure::<dyn Fn()>::new(|| spawn_local(route()));
+    let _ = win.add_event_listener_with_callback("hashchange", cb.as_ref().unchecked_ref());
+    cb.forget();
+
+    on("submit", |e: Event| {
+        let Some(form) = e
+            .target()
+            .and_then(|t| t.dyn_into::<HtmlFormElement>().ok())
+        else {
+            return;
+        };
+        let kind = form.get_attribute("data-form").unwrap_or_default();
+        e.prevent_default();
+        spawn_local(async move {
+            match kind.as_str() {
+                "run" => save_run(&form).await,
+                "settings" => save_settings(&form).await,
+                _ => {}
+            }
+        });
+    });
+
+    on("input", |e: Event| {
+        let in_run_form = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|el| el.closest("form[data-form=run]").ok().flatten())
+            .is_some();
+        if in_run_form {
+            spawn_local(update_preview());
+        }
+    });
+
+    on("click", |e: Event| {
+        let Some(el) = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+            .and_then(|el| el.closest("[data-action]").ok().flatten())
+        else {
+            return;
+        };
+        let action = el.get_attribute("data-action").unwrap_or_default();
+        let id = el.get_attribute("data-id").unwrap_or_default();
+        spawn_local(async move {
+            match action.as_str() {
+                "print" => {
+                    let _ = platform::window().print();
+                }
+                "export" => export().await,
+                "delete" => delete(&id).await,
+                _ => {}
+            }
+        });
+    });
+
+    on("change", |e: Event| {
+        let Some(input) = e
+            .target()
+            .and_then(|t| t.dyn_into::<HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(kind) = input.get_attribute("data-import") else {
+            return;
+        };
+        let Some(file) = input.files().and_then(|f| f.get(0)) else {
+            return;
+        };
+        input.set_value("");
+        spawn_local(async move {
+            let text = match JsFuture::from(file.text()).await {
+                Ok(t) => t.as_string().unwrap_or_default(),
+                Err(_) => return flash_error("Could not read that file."),
+            };
+            import(&kind, &text).await;
+        });
+    });
+}
+
+fn show(m: Html) {
+    set_html("app", &m.into_string());
+    set_html("flash", "");
+    if let Some(main) = by_id("app") {
+        main.scroll_into_view();
+    }
+}
+
+fn flash(m: Html) {
+    set_html("flash", &m.into_string());
+}
+
+fn flash_error(msg: &str) {
+    flash(views::error(msg));
+}
+
+fn mark_nav(route: &str) {
+    if let Ok(links) = document().query_selector_all("nav a") {
+        for i in 0..links.length() {
+            if let Some(a) = links
+                .item(i)
+                .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
+            {
+                let href = a.get_attribute("href").unwrap_or_default();
+                if href == route {
+                    let _ = a.set_attribute("aria-current", "page");
+                } else {
+                    let _ = a.remove_attribute("aria-current");
+                }
+            }
+        }
+    }
+}
+
+async fn route() {
+    let h = hash();
+    let path = h.trim_start_matches('#');
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    mark_nav(&format!("#/{}", parts[0]));
+    let result = match parts.as_slice() {
+        [""] => home().await,
+        ["history"] => history().await,
+        ["settings"] => app().profile().await.map(|p| views::settings(&p)),
+        ["backup"] => app()
+            .history()
+            .await
+            .map(|r| views::backup(app().today(), r.len())),
+        ["about"] => Ok(views::about()),
+        ["run", id] => statement(id).await,
+        ["edit", id] => edit(id).await,
+        ["year"] => year(app().today().year).await,
+        ["year", y] => year(y.parse().unwrap_or_else(|_| app().today().year)).await,
+        _ => home().await,
+    };
+    match result {
+        Ok(m) => show(m),
+        Err(e) => show(views::error(&e.to_string())),
+    }
+    if run_form().is_some() {
+        update_preview().await;
+    }
+}
+
+async fn home() -> Result<Html, AppError> {
+    let a = app();
+    let profile = a.profile().await?;
+    if profile.pay.hourly_rate.0 == 0 {
+        return Ok(views::needs_settings());
+    }
+    let runs = a.history().await?;
+    let input = WeekInput {
+        pay_date: a.today(),
+        ..WeekInput::default()
+    };
+    let page = maud::html! { (views::run_form(&input, None, &profile)) (views::recent(&runs)) };
+    Ok(page)
+}
+
+async fn edit(id: &str) -> Result<Html, AppError> {
+    let a = app();
+    let run = a.get(id).await?;
+    let profile = a.profile().await?;
+    Ok(views::run_form(&run.input, Some(id), &profile))
+}
+
+async fn history() -> Result<Html, AppError> {
+    let runs = app().history().await?;
+    Ok(views::history(&runs, &years_with_runs(&runs)))
+}
+
+async fn statement(id: &str) -> Result<Html, AppError> {
+    let a = app();
+    let run = a.get(id).await?;
+    let all = a.history().await?;
+    let upto: Vec<PayRun> = all
+        .into_iter()
+        .filter(|r| r.input.pay_date.year == run.input.pay_date.year)
+        .filter(|r| (r.input.pay_date, &r.id) <= (run.input.pay_date, &run.id))
+        .collect();
+    let ytd = YearSummary::build(run.input.pay_date.year, &upto).year_total;
+    Ok(views::statement(&run, &a.profile().await?, &ytd))
+}
+
+async fn year(y: i32) -> Result<Html, AppError> {
+    let a = app();
+    let runs = a.history().await?;
+    let mut years = years_with_runs(&runs);
+    if !years.contains(&y) {
+        years.push(y);
+        years.sort_unstable_by(|a, b| b.cmp(a));
+    }
+    Ok(views::year(&a.year_summary(y).await?, &years))
+}
+
+fn run_form() -> Option<HtmlFormElement> {
+    by_id("run-form").and_then(|f| f.dyn_into().ok())
+}
+
+async fn update_preview() {
+    let Some(form) = run_form() else { return };
+    let Some(f) = forms::Fields::of(&form) else {
+        return;
+    };
+    let editing = f.text("id");
+    let editing = (!editing.is_empty()).then_some(editing);
+    let html = match forms::week(&f) {
+        Err(msg) => views::error(&msg),
+        Ok(input) => {
+            let a = app();
+            match (
+                a.preview(&input, editing.as_deref()).await,
+                a.profile().await,
+            ) {
+                (Ok(r), Ok(p)) => views::preview(&r, p.pay.hourly_rate),
+                (Err(e), _) | (_, Err(e)) => views::error(&e.to_string()),
+            }
+        }
+    };
+    set_html("preview", &html.into_string());
+}
+
+async fn save_run(form: &HtmlFormElement) {
+    let Some(f) = forms::Fields::of(form) else {
+        return;
+    };
+    let id = f.text("id");
+    let id = (!id.is_empty()).then_some(id);
+    let input = match forms::week(&f) {
+        Ok(i) => i,
+        Err(msg) => return flash_error(&msg),
+    };
+    match app().record(input, id).await {
+        Ok(run) => {
+            go(&format!("#/run/{}", run.id));
+        }
+        Err(e) => flash_error(&e.to_string()),
+    }
+}
+
+async fn save_settings(form: &HtmlFormElement) {
+    let Some(f) = forms::Fields::of(form) else {
+        return;
+    };
+    match forms::profile(&f) {
+        Err(msg) => flash_error(&msg),
+        Ok(p) => match app().save_profile(&p).await {
+            Ok(()) => {
+                go("#/");
+                flash(views::notice("Settings saved."));
+            }
+            Err(e) => flash_error(&e.to_string()),
+        },
+    }
+}
+
+async fn delete(id: &str) {
+    if !confirm("Delete this pay week? The rest of the year is recalculated.") {
+        return;
+    }
+    match app().delete(id).await {
+        Ok(()) => go("#/history"),
+        Err(e) => flash_error(&e.to_string()),
+    }
+}
+
+async fn export() {
+    let a = app();
+    match a.export().await {
+        Ok(b) => {
+            platform::download(
+                &format!("nanny-payroll-backup-{}.json", b.exported_on),
+                &b.to_json(),
+                "application/json",
+            );
+            flash(views::notice(
+                "Backup downloaded. Keep it somewhere safe; it contains pay data.",
+            ));
+        }
+        Err(e) => flash_error(&e.to_string()),
+    }
+}
+
+async fn import(kind: &str, text: &str) {
+    let a = app();
+    let result = match kind {
+        "backup" => {
+            if !confirm(
+                "Replace everything in this browser with this backup? Download a backup first if you are unsure.",
+            ) {
+                return;
+            }
+            a.import_backup(text).await
+        }
+        "csv" => a.import_csv(text).await,
+        _ => return,
+    };
+    match result {
+        Ok(rep) => {
+            route().await;
+            let mut msg = format!("Done. {} weeks saved in this browser.", rep.pay_runs);
+            if !rep.years_without_tables.is_empty() {
+                msg.push_str(&format!(
+                    " No tax tables for {:?}; those weeks keep their stored figures.",
+                    rep.years_without_tables
+                ));
+            }
+            flash(views::notice(&msg));
+        }
+        Err(e) => flash_error(&e.to_string()),
+    }
+}

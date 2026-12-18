@@ -1,0 +1,17 @@
+[package]
+name = "nanny_cli"
+description = "Command-line driving adapter for nanny payroll, with a JSON file driven adapter."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "nanny"
+path = "src/main.rs"
+
+[dependencies]
+nanny_app = { workspace = true }
+nanny_domain = { workspace = true }
+serde_json = { workspace = true }
+pollster = "0.4"

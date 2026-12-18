@@ -1,7 +1,29 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli", "crates/server"]
-default-members = ["crates/core", "crates/cli", "crates/server"]
+members = [
+    # Legacy (floating-point) crates, kept until the owner decides to port or remove them.
+    "crates/core",
+    "crates/cli",
+    "crates/server",
+    # Hexagonal core.
+    "crates/domain",
+    "crates/app",
+    # Driven adapters.
+    "crates/adapters/store-memory",
+    "crates/adapters/store-indexeddb",
+    # Driving adapters.
+    "crates/adapters/web",
+    "crates/adapters/cli",
+]
+default-members = [
+    "crates/core",
+    "crates/cli",
+    "crates/server",
+    "crates/domain",
+    "crates/app",
+    "crates/adapters/store-memory",
+    "crates/adapters/cli",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,4 +33,15 @@ repository = "https://github.com/BrunodsLilly/nanny_payroll"
 
 [workspace.dependencies]
 nanny_payroll = { path = "crates/core" }
+nanny_domain = { path = "crates/domain" }
+nanny_app = { path = "crates/app" }
+nanny_store_memory = { path = "crates/adapters/store-memory" }
+nanny_store_indexeddb = { path = "crates/adapters/store-indexeddb" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+maud = "0.28"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

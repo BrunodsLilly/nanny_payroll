@@ -1,0 +1,11 @@
+[package]
+name = "nanny_domain"
+description = "Nanny payroll domain: money, hours, tax tables as data, weekly pay, year summaries. No I/O."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,16 @@
+[package]
+name = "nanny_app"
+description = "Nanny payroll use cases and the ports they need (storage, clock, ids). No adapters."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nanny_domain = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+nanny_store_memory = { workspace = true }
+pollster = "0.4"

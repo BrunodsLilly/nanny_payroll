@@ -1,0 +1,164 @@
+//! A pay run: one week's input, the settings in force, and the computed result.
+
+use crate::date::Date;
+use crate::money::Cents;
+use crate::pay::{PayResult, PaySettings, WeekInput, YearToDate, calculate};
+use crate::table::TaxTable;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayRun {
+    pub id: String,
+    pub input: WeekInput,
+    pub settings: PaySettings,
+    /// Stored so history reads without recomputing; refreshed by `recompute_year`.
+    pub result: PayResult,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DomainError {
+    NoTaxTable { year: i32 },
+    NothingToPay,
+    NoHourlyRate,
+}
+
+impl fmt::Display for DomainError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DomainError::NoTaxTable { year } => write!(
+                f,
+                "There are no tax tables for {year} yet, so a pay date in {year} can't be calculated. Add the {year} tables first."
+            ),
+            DomainError::NothingToPay => f.write_str("Enter the hours worked or sick hours used."),
+            DomainError::NoHourlyRate => f.write_str("Set the hourly rate in Settings first."),
+        }
+    }
+}
+
+impl std::error::Error for DomainError {}
+
+/// Check a week before it is calculated or stored.
+pub fn validate(input: &WeekInput, settings: &PaySettings) -> Result<TaxTable, DomainError> {
+    let year = input.pay_date.year;
+    let table = TaxTable::for_year(year).ok_or(DomainError::NoTaxTable { year })?;
+    if settings.hourly_rate <= Cents::ZERO {
+        return Err(DomainError::NoHourlyRate);
+    }
+    if input.hours.0 == 0 && input.sick_hours_used.0 == 0 {
+        return Err(DomainError::NothingToPay);
+    }
+    Ok(table)
+}
+
+/// Year-to-date wages paid before `date` (and, on the same date, before `id`) in that year.
+pub fn year_to_date(runs: &[PayRun], date: Date, id: &str) -> YearToDate {
+    let gross = runs
+        .iter()
+        .filter(|r| r.input.pay_date.year == date.year)
+        .filter(|r| (r.input.pay_date, r.id.as_str()) < (date, id))
+        .map(|r| r.result.gross)
+        .sum();
+    YearToDate { gross }
+}
+
+/// Recompute every run in `year`, in pay-date order, so wage-base caps follow the corrected
+/// history. Runs from other years are left alone. Returns the ids whose results changed.
+pub fn recompute_year(runs: &mut [PayRun], year: i32) -> Result<Vec<String>, DomainError> {
+    let table = TaxTable::for_year(year).ok_or(DomainError::NoTaxTable { year })?;
+    let mut idx: Vec<usize> = (0..runs.len())
+        .filter(|&i| runs[i].input.pay_date.year == year)
+        .collect();
+    idx.sort_by(|&a, &b| {
+        (runs[a].input.pay_date, &runs[a].id).cmp(&(runs[b].input.pay_date, &runs[b].id))
+    });
+    let mut ytd = YearToDate::default();
+    let mut changed = Vec::new();
+    for i in idx {
+        let r = &mut runs[i];
+        let fresh = calculate(&r.input, &r.settings, ytd, &table);
+        ytd.gross += fresh.gross;
+        if fresh != r.result {
+            r.result = fresh;
+            changed.push(r.id.clone());
+        }
+    }
+    Ok(changed)
+}
+
+/// Sort newest first, for history lists.
+pub fn newest_first(runs: &mut [PayRun]) {
+    runs.sort_by(|a, b| (b.input.pay_date, &b.id).cmp(&(a.input.pay_date, &a.id)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::money::Hours;
+
+    pub(crate) fn run(id: &str, date: &str, hours: u32) -> PayRun {
+        PayRun {
+            id: id.into(),
+            input: WeekInput {
+                pay_date: Date::parse(date).unwrap(),
+                hours: Hours(hours),
+                ..WeekInput::default()
+            },
+            settings: PaySettings {
+                hourly_rate: Cents(2500),
+                ..PaySettings::default()
+            },
+            result: PayResult::default(),
+        }
+    }
+
+    #[test]
+    fn recompute_applies_caps_in_date_order() {
+        // Eight 40-hour weeks at $25 = $1,000 each; FUTA stops after $7,000.
+        let mut runs: Vec<PayRun> = (1..=8)
+            .rev()
+            .map(|w| run(&format!("r{w}"), &format!("2026-02-{:02}", w), 4000))
+            .collect();
+        recompute_year(&mut runs, 2026).unwrap();
+        let by_id = |id: &str| runs.iter().find(|r| r.id == id).unwrap().result.clone();
+        assert_eq!(by_id("r7").futa, Cents(2100));
+        assert_eq!(by_id("r8").futa, Cents::ZERO);
+        // Delete an early week: the last week now falls under the cap again.
+        runs.retain(|r| r.id != "r1");
+        let changed = recompute_year(&mut runs, 2026).unwrap();
+        assert_eq!(changed, vec!["r8".to_string()]);
+        assert_eq!(
+            runs.iter().find(|r| r.id == "r8").unwrap().result.futa,
+            Cents(2100)
+        );
+    }
+
+    #[test]
+    fn validation() {
+        let r = run("a", "2027-01-08", 4000);
+        assert_eq!(
+            validate(&r.input, &r.settings),
+            Err(DomainError::NoTaxTable { year: 2027 })
+        );
+        let r = run("a", "2026-01-08", 0);
+        assert_eq!(
+            validate(&r.input, &r.settings),
+            Err(DomainError::NothingToPay)
+        );
+        let mut r = run("a", "2026-01-08", 100);
+        r.settings.hourly_rate = Cents::ZERO;
+        assert_eq!(
+            validate(&r.input, &r.settings),
+            Err(DomainError::NoHourlyRate)
+        );
+    }
+
+    #[test]
+    fn ytd_counts_earlier_runs_only() {
+        let mut runs = vec![run("a", "2026-01-02", 4000), run("b", "2026-01-09", 4000)];
+        recompute_year(&mut runs, 2026).unwrap();
+        let d = Date::parse("2026-01-09").unwrap();
+        assert_eq!(year_to_date(&runs, d, "b").gross, Cents(100_000));
+        assert_eq!(year_to_date(&runs, d, "zz").gross, Cents(200_000));
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "nanny_store_memory"
+description = "In-memory driven adapter for nanny payroll ports (tests, demos), plus a fixed clock and sequential ids."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nanny_app = { workspace = true }
+nanny_domain = { workspace = true }

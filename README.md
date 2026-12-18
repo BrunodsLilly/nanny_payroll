@@ -1,5 +1,96 @@
 # nanny_payroll
 
+Weekly payroll for one household employee in San Diego, California (2026 tax tables).
+
+**Start here:** the static web app. It is the payroll core compiled to WebAssembly, runs entirely
+in the browser, and keeps everything in the browser's IndexedDB. Nothing is sent anywhere.
+Not tax, legal or payroll advice.
+
+## Architecture (ports and adapters)
+
+```
+            driving adapters                       driven adapters
+  web (wasm, Maud HTML)  cli (terminal)     store-indexeddb   store-memory   cli file store
+               \           /                          \            |            /
+                \         /                    ports: PayRunStore, SettingsStore,
+                 app: use cases  -------------->       Clock, IdGenerator (async storage)
+                       |
+                 domain: cents, hours, tax tables as data, weekly pay, year summaries
+```
+
+| Crate | Path | Role |
+| --- | --- | --- |
+| `nanny_domain` | `crates/domain` | Pure rules. Integer cents, hours in hundredths, `tables/<year>.json` tax tables (basis points). No I/O, clock or async. |
+| `nanny_app` | `crates/app` | Use cases (`Payroll`: preview, record, edit, delete, history, year summary, backup export/import, CSV import) and the ports. |
+| `nanny_store_memory` | `crates/adapters/store-memory` | In-memory store, fixed clock, sequential ids (tests). |
+| `nanny_store_indexeddb` | `crates/adapters/store-indexeddb` | IndexedDB store (browser). |
+| `nanny_web` | `crates/adapters/web` | The static site: hash routes, Maud views, delegated events. |
+| `nanny_cli` | `crates/adapters/cli` | `nanny` binary; its file store reads and writes the web app's backup format. |
+
+The domain and app crates build and test on any host with no browser dependencies; only the two
+browser crates target `wasm32-unknown-unknown`. Design brief and review: `docs/designs/2026-12-18-static-site.md`.
+
+## Web app
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+./scripts/build-site.sh                 # writes site/
+python3 -m http.server -d site 8000     # http://localhost:8000
+```
+
+Pages: Pay (live preview, then save), History, a printable California pay statement per week
+(with paid sick leave accrued, used and available), Year (quarters, EDD and IRS totals, W-2
+boxes), Settings, Backup (download a JSON backup, restore one, import past weeks from CSV).
+
+Data safety: browsers can clear site data (Safari after 7 days unused unless the site is added to
+the home screen). Download a backup after each payday. The page asks the browser for persistent
+storage, works offline after the first visit, and its Content-Security-Policy blocks any request
+to another site. All `*.github.io` project sites of one account share a browser origin, so a
+custom subdomain would isolate the data further.
+
+Deploys to GitHub Pages from `master` via `.github/workflows/site.yml` once Settings > Pages >
+Source is set to GitHub Actions.
+
+## Tax model
+
+Weekly. Overtime 1.5x for hours past 9 in a day and past 40 in the week (hours counted once).
+Employee: Social Security 6.2% to the wage base, Medicare 1.45%, CA SDI 1.3%; optional federal
+(Pub 15-T percentage method, single, standard W-4) and California (EDD Method B) income tax.
+Employer: FICA match, FUTA 2.1%, CA UI (your rate) and ETT 0.1%, on the first $7,000. San Diego
+sick leave accrues 1 hour per 30 worked. Every record, edit or delete recomputes the whole year
+in pay-date order so wage-base caps stay right. A pay date in a year without a table is refused.
+Before the first 2027 payday add `crates/domain/tables/2027.json` and list it in `table.rs`.
+
+`node scripts/parity/check.mjs` checks the Rust results against the earlier JavaScript
+calculator's formula on 50,000 random weeks (to the cent).
+
+## Checks
+
+```bash
+cargo fmt --check -p nanny_domain -p nanny_app -p nanny_store_memory -p nanny_cli -p nanny_store_indexeddb -p nanny_web
+cargo clippy -p nanny_domain -p nanny_app -p nanny_store_memory -p nanny_cli --all-targets -- -D warnings
+cargo clippy -p nanny_web -p nanny_store_indexeddb --target wasm32-unknown-unknown -- -D warnings
+cargo test
+node scripts/parity/check.mjs
+./scripts/build-site.sh && (cd e2e && npm install && npx playwright install chromium && node site.test.mjs)
+```
+
+## CLI on the same core
+
+```bash
+cargo run -p nanny_cli -- preview --rate 25 --hours 40 --date 2026-06-05
+cargo run -p nanny_cli -- record --data payroll.json --hours 40 --sent 807.89
+cargo run -p nanny_cli -- year --data payroll.json --year 2026
+```
+
+---
+
+# Legacy crates (v1)
+
+The crates below came first. They use floating-point money and a rough income tax estimate and
+are kept until they are ported to the new core or removed.
+
 Rust CLI + library for calculating nanny (household employee) payroll including withholdings and taxes for San Diego, California, using 2026 rates.
 
 ## Features
@@ -83,8 +174,8 @@ cargo run -p nanny_payroll_cli -- calc --rate 25 --hours 35 --overtime-hours 8 -
 ```bash
 cargo run -p nanny_payroll_cli -- rates                 # human-readable
 cargo run -p nanny_payroll_cli -- rates --json > rates.json   # template to edit
-cargo run -p nanny_payroll_cli -- calc --rate 27 --hours 40 --frequency weekly --rates-file rates.json
-cargo run -p nanny_payroll_cli -- calc --rate 27 --hours 40 --frequency weekly --sui-rate 0.027
+cargo run -p nanny_payroll_cli -- calc --rate 26 --hours 40 --frequency weekly --rates-file rates.json
+cargo run -p nanny_payroll_cli -- calc --rate 26 --hours 40 --frequency weekly --sui-rate 0.027
 ```
 
 The rates file is JSON with fractions (`0.034`, not `3.4`). It can be partial; missing fields keep the 2026 defaults, and unknown field names are rejected. Order of precedence: built-in defaults, then the file, then `--sui-rate` / `--futa-credit-reduction`.

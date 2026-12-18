@@ -1,0 +1,68 @@
+name: Checks and site
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      # Legacy crates (core, cli, server) are left as they were; checks cover the new crates.
+      - name: Format
+        run: cargo fmt --check -p nanny_domain -p nanny_app -p nanny_store_memory -p nanny_cli -p nanny_store_indexeddb -p nanny_web
+      - name: Lint (host crates)
+        run: cargo clippy -p nanny_domain -p nanny_app -p nanny_store_memory -p nanny_cli --all-targets -- -D warnings
+      - name: Lint (browser crates)
+        run: cargo clippy -p nanny_web -p nanny_store_indexeddb --target wasm32-unknown-unknown -- -D warnings
+      - name: Test
+        run: cargo test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Parity with the reference calculator
+        run: node scripts/parity/check.mjs 50000
+      - name: Install wasm-bindgen
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Build site
+        run: ./scripts/build-site.sh
+      - name: Browser test
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          node site.test.mjs
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          path: site
+
+  deploy:
+    # Needs Settings > Pages > Source: GitHub Actions.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
