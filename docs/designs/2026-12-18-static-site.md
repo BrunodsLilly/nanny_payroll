@@ -56,7 +56,8 @@ app will reuse the same skeleton.
 - Money is integer cents end to end; rates are basis points in data files, not code.
 - Privacy: the public repo and site contain no names, no real pay figures and no employer details.
   Everything the user types stays in their browser's IndexedDB; the site makes no network calls
-  after loading. Backups are plain JSON files the user keeps.
+  after loading. Backups are plain JSON files the user keeps. (Since 2026-12-19 one opt-in
+  exception: the Google Drive copy, below.)
 - Pay runs store a snapshot of their inputs and results, so a later table change never rewrites history.
 - A pay date in a year with no tax table is refused with a clear message, not computed with old rates.
 - Not tax advice; the page says so.
@@ -100,3 +101,16 @@ crates/domain, crates/app, crates/adapters/{store-memory,store-indexeddb,web,cli
 wasm-bindgen-cli (`scripts/build-site.sh` writes `site/`). Browser test: Playwright with
 headless Chromium (`e2e/`). Parity: `scripts/parity/` runs the reference formula in Node on
 synthetic inputs and compares with the Rust results.
+
+## Later change: optional Google Drive copy (2026-12-19)
+Brief and review: `docs/designs/2026-12-19-google-drive-archive.md`. Drive is optional and off
+unless a client id is built in (`NANNY_GDRIVE_CLIENT_ID`) and the owner connects on the Settings
+page; without a client id the site is exactly as above. When it is on, four kinds of file go to
+the folder "Nanny payroll" in the owner's own Google Drive, with the `drive.file` scope (the app
+sees only what it created): the backup JSON, each pay statement (HTML), each year summary (HTML)
+and each year's CSV of pay runs. Nothing else leaves the device, and no other host is called:
+the Content-Security-Policy's `connect-src` adds only `https://www.googleapis.com`; sign-in is a
+full-page redirect to Google with no Google script. The access token lives in memory only (never
+in IndexedDB, web storage or the service-worker cache, which caches by URL without the fragment
+so the token in the sign-in answer is never stored). IndexedDB stays the store of record. Google
+Cloud setup steps are in the README.

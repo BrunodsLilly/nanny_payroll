@@ -201,11 +201,15 @@ pub fn backup(today: Date, count: usize) -> Html {
     }
 }
 
-pub fn about() -> Html {
+pub fn about(drive_available: bool) -> Html {
     html! {
         section.card {
             h2 { "About" }
-            p { "Weekly payroll for one household employee in San Diego, California, with 2026 tax tables. Everything runs in your browser and is stored only in this browser. Nothing is sent anywhere." }
+            @if drive_available {
+                p { "Weekly payroll for one household employee in San Diego, California, with 2026 tax tables. Everything runs in your browser and is stored in this browser. Nothing is sent anywhere unless you connect Google Drive in " a href="#/settings" { "Settings" } "; then copies of the backup, pay statements, year summaries and CSV go to your own Drive, and nowhere else." }
+            } @else {
+                p { "Weekly payroll for one household employee in San Diego, California, with 2026 tax tables. Everything runs in your browser and is stored only in this browser. Nothing is sent anywhere." }
+            }
             p { "It follows IRS Pub 15-T (percentage method, single, standard W-4) and the EDD Method B tables. Overtime is 1.5x for hours past 9 in a day and past 40 in a week, as for personal attendants. Employer FUTA, UI and ETT stop at $7,000 of wages a year." }
             p.bad { "Not tax or legal advice. Check figures against the IRS and EDD before filing." }
             p { a href="https://github.com/BrunodsLilly/nanny_payroll" rel="noopener" { "Source code" } }

@@ -1,6 +1,6 @@
 [package]
 name = "nanny_web"
-description = "Static-site driving adapter for nanny payroll: the core compiled to WebAssembly, HTML by Maud, data in IndexedDB."
+description = "Static-site driving adapter for nanny payroll: the core compiled to WebAssembly, HTML by Maud, data in IndexedDB, and the optional Google Drive copy (fetch, OAuth redirect, settings section)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,6 +14,8 @@ nanny_app = { workspace = true }
 nanny_domain = { workspace = true }
 nanny_store_indexeddb = { workspace = true }
 nanny_render = { workspace = true }
+nanny_archive_files = { workspace = true }
+nanny_blob_gdrive = { workspace = true }
 maud = { workspace = true }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
@@ -21,6 +23,8 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Blob",
     "BlobPropertyBag",
+    "Crypto",
+    "console",
     "Document",
     "Element",
     "Event",
@@ -28,6 +32,8 @@ web-sys = { version = "0.3", features = [
     "File",
     "FileList",
     "FormData",
+    "Headers",
+    "History",
     "HtmlAnchorElement",
     "HtmlElement",
     "HtmlFormElement",
@@ -36,7 +42,15 @@ web-sys = { version = "0.3", features = [
     "Navigator",
     "Node",
     "NodeList",
+    "Request",
+    "RequestCache",
+    "RequestCredentials",
+    "RequestInit",
+    "RequestMode",
+    "Response",
+    "Storage",
     "StorageManager",
     "Url",
+    "UrlSearchParams",
     "Window",
 ] }

@@ -1,4 +1,5 @@
 /target
 /site
+/site-*
 /e2e/node_modules
 /e2e/test-results

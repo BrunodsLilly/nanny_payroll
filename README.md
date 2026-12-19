@@ -3,7 +3,8 @@
 Weekly payroll for one household employee in San Diego, California (2026 tax tables).
 
 **Start here:** the static web app, live at https://brunodslilly.github.io/nanny_payroll/. It is the payroll core compiled to WebAssembly, runs entirely
-in the browser, and keeps everything in the browser's IndexedDB. Nothing is sent anywhere.
+in the browser, and keeps everything in the browser's IndexedDB. Nothing is sent anywhere,
+unless you turn on the optional Google Drive copy (see below).
 Not tax, legal or payroll advice.
 
 ## Architecture (ports and adapters)
@@ -24,6 +25,10 @@ Not tax, legal or payroll advice.
 | `nanny_app` | `crates/app` | Use cases (`Payroll`: preview, record, edit, delete, history, year summary, backup export/import, CSV import) and the ports. |
 | `nanny_store_memory` | `crates/adapters/store-memory` | In-memory store, fixed clock, sequential ids (tests). |
 | `nanny_store_indexeddb` | `crates/adapters/store-indexeddb` | IndexedDB store (browser). |
+| `nanny_render` | `crates/render` | Statement and year HTML (in the app and as self-contained files), and the CSV writer. |
+| `nanny_archive_files` | `crates/adapters/archive-files` | The `Archive` port as files (backup, statements, year summaries, CSV) over a `BlobStore` port. |
+| `nanny_blob_memory` | `crates/adapters/blob-memory` | In-memory `BlobStore` (tests). |
+| `nanny_blob_gdrive` | `crates/adapters/blob-gdrive` | `BlobStore` on Google Drive v3 (`drive.file` scope), plain Rust behind HTTP, state and timer ports. |
 | `nanny_web` | `crates/adapters/web` | The static site: hash routes, Maud views, delegated events. |
 | `nanny_cli` | `crates/adapters/cli` | `nanny` binary; its file store reads and writes the web app's backup format. |
 
@@ -46,11 +51,51 @@ boxes), Settings, Backup (download a JSON backup, restore one, import past weeks
 Data safety: browsers can clear site data (Safari after 7 days unused unless the site is added to
 the home screen). Download a backup after each payday. The page asks the browser for persistent
 storage, works offline after the first visit, and its Content-Security-Policy blocks any request
-to another site. All `*.github.io` project sites of one account share a browser origin, so a
+to another site except `https://www.googleapis.com`, which only the optional Google Drive copy
+uses, and only after you connect it. All `*.github.io` project sites of one account share a browser origin, so a
 custom subdomain would isolate the data further.
 
 Deploys to GitHub Pages from `master` via `.github/workflows/site.yml` once Settings > Pages >
 Source is set to GitHub Actions.
+
+## Google Drive copy (optional)
+
+Off unless two things are true: the site was built with a Google OAuth client id
+(`NANNY_GDRIVE_CLIENT_ID`), and the owner presses "Connect Google Drive" on the Settings page.
+Without a client id the Settings page has no Drive section and the site makes no network calls
+after loading. IndexedDB stays the store of record; Drive is a mirror.
+
+When it is on, these files, and nothing else, go to a folder "Nanny payroll" in the owner's own
+Google Drive, and are kept current after each change:
+
+- `nanny-payroll-backup.json`: the backup file (the same format as Backup > Download);
+- `<year>/Pay statements/<pay date> <run id>.html`: each pay statement, self-contained HTML;
+- `<year>/Year summary <year>.html`: the year by quarter (W-2 and EDD figures);
+- `<year>/Pay runs <year>.csv`: one row per week.
+
+What does not leave the device: anything else. The page talks only to `www.googleapis.com` (the
+Drive API) and, for sign-in, sends the browser to Google's sign-in page. The scope is `drive.file`,
+so the app sees only the files it created. Sign-in is Google's OAuth flow for client-side web apps
+with a full-page redirect (no Google script, no popup); the access token is kept in memory only,
+never in IndexedDB, localStorage, sessionStorage or the offline cache, and it is taken out of the
+address bar at once. Reloading the page, or about an hour passing, means pressing "Reconnect
+Google Drive"; changes made meanwhile are listed as "Not saved to Drive yet" and written after
+reconnecting. Disconnect forgets the sign-in and the sync state; the files stay in Drive.
+
+Setting it up (once, in Google Cloud Console, no billing needed):
+
+1. Create a project and enable the Google Drive API.
+2. Configure the OAuth consent screen as External, in Testing, and add the Google account that
+   will connect as a test user.
+3. Create an OAuth client of type Web application. Authorized JavaScript origins: the site's
+   origin (for GitHub Pages, `https://<user>.github.io`) and `http://localhost:8000`. Authorized
+   redirect URIs: the page's address with its path and trailing slash (for example
+   `https://<user>.github.io/nanny_payroll/`) and `http://localhost:8000/`.
+4. Put the client id (it is public, not a secret) in the repository variable
+   `NANNY_GDRIVE_CLIENT_ID` (Settings > Secrets and variables > Actions > Variables); the
+   workflow builds it in. Locally: `NANNY_GDRIVE_CLIENT_ID=<id> ./scripts/build-site.sh`.
+
+Design and review: `docs/designs/2026-12-19-google-drive-archive.md`.
 
 ## Tax model
 
@@ -68,12 +113,17 @@ calculator's formula on 50,000 random weeks (to the cent).
 ## Checks
 
 ```bash
-cargo fmt --check -p nanny_domain -p nanny_app -p nanny_store_memory -p nanny_cli -p nanny_store_indexeddb -p nanny_web
-cargo clippy -p nanny_domain -p nanny_app -p nanny_store_memory -p nanny_cli --all-targets -- -D warnings
+cargo fmt --check -p nanny_domain -p nanny_app -p nanny_render -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli -p nanny_store_indexeddb -p nanny_web
+cargo clippy -p nanny_domain -p nanny_app -p nanny_render -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli --all-targets -- -D warnings
 cargo clippy -p nanny_web -p nanny_store_indexeddb --target wasm32-unknown-unknown -- -D warnings
 cargo test
+cargo test -p nanny_web --lib
 node scripts/parity/check.mjs
-./scripts/build-site.sh && (cd e2e && npm install && npx playwright install chromium && node site.test.mjs)
+./scripts/build-site.sh
+OUT=site-drive NANNY_GDRIVE_CLIENT_ID=test-client-id.apps.googleusercontent.com ./scripts/build-site.sh
+cd e2e && npm install && npx playwright install chromium
+node site.test.mjs      # Drive off: no request leaves the site
+node drive.test.mjs     # Drive on, against stubbed Google hosts (no real Google calls)
 ```
 
 ## CLI on the same core

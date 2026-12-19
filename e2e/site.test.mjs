@@ -1,5 +1,7 @@
 // End-to-end check of the built site in headless Chromium, using the real IndexedDB adapter.
 // Usage: ./scripts/build-site.sh && node e2e/site.test.mjs   (needs the `playwright` package)
+// SITE=<folder> tests another build (default: site). With or without a Google Drive client id
+// built in, Drive stays off until the owner connects, so no request may leave the site.
 // Records a week, reloads, finds it still there, exports a backup, restores it in a fresh
 // browser profile, and fails on any console error or Content-Security-Policy violation.
 import { createServer } from 'node:http';
@@ -7,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { chromium } from 'playwright';
 
-const root = new URL('../site/', import.meta.url).pathname;
+const root = new URL(`../${process.env.SITE || 'site'}/`, import.meta.url).pathname;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 const server = createServer(async (req, res) => {

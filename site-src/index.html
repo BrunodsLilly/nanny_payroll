@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https://www.googleapis.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#1f4d3a">
 <title>Nanny payroll</title>
@@ -28,6 +28,6 @@
 <div id="flash" class="no-print"></div>
 <main id="app"><p class="muted">Loading…</p></main>
 <noscript><p>This page needs JavaScript and WebAssembly. Nothing you enter leaves your browser.</p></noscript>
-<footer class="no-print muted small">Data stays in this browser. Not tax advice.</footer>
+<footer class="no-print muted small">Data stays in this browser, plus your own Google Drive if you connect it in Settings. Not tax advice.</footer>
 </body>
 </html>

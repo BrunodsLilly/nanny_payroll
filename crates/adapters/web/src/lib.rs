@@ -1,13 +1,18 @@
 //! Driving adapter: the payroll core in the browser. Hash routes render Maud HTML into
 //! `#app`; one delegated listener per event type turns form submits and clicks into use-case
-//! calls. Storage is the IndexedDB adapter; the clock and ids come from the browser.
+//! calls. Storage is the IndexedDB adapter; the clock and ids come from the browser. The
+//! archive is the optional Google Drive copy (see [`drive`]), off unless a client id is built
+//! in and the owner connects.
 
+mod drive;
 mod forms;
 mod platform;
 mod views;
 
+use drive::{Drive, DriveBlobs};
 use maud::Html;
 use nanny_app::{AppError, Payroll};
+use nanny_archive_files::FilesArchive;
 use nanny_domain::{WeekInput, statement_ytd, years_with_runs};
 use nanny_store_indexeddb::IndexedDbStore;
 use platform::{BrowserClock, BrowserIds, by_id, confirm, document, go, hash, set_html};
@@ -18,7 +23,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Event, HtmlFormElement, HtmlInputElement};
 
-type App = Payroll<IndexedDbStore, IndexedDbStore, BrowserClock, BrowserIds>;
+type App =
+    Payroll<IndexedDbStore, IndexedDbStore, BrowserClock, BrowserIds, FilesArchive<DriveBlobs>>;
 
 thread_local! {
     static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
@@ -30,14 +36,25 @@ fn app() -> Rc<App> {
 
 #[wasm_bindgen(start)]
 pub fn start() {
-    spawn_local(async {
+    // An answer from Google's sign-in leaves the URL before anything else reads it.
+    let oauth = drive::client_id().and_then(|_| drive::take_oauth_answer());
+    spawn_local(async move {
         match IndexedDbStore::open().await {
             Ok(store) => {
-                let app = Payroll::new(store.clone(), store, BrowserClock, BrowserIds);
+                let drive = match drive::client_id() {
+                    Some(id) => Some(Drive::open(id, store.clone()).await),
+                    None => None,
+                };
+                let archive = FilesArchive::new(DriveBlobs(drive.clone()));
+                let app = Payroll::new(store.clone(), store, BrowserClock, BrowserIds)
+                    .with_archive(archive);
                 APP.with(|a| *a.borrow_mut() = Some(Rc::new(app)));
                 platform::request_persistent_storage();
                 listen();
                 route().await;
+                if let (Some(d), Some(answer)) = (drive, oauth) {
+                    d.finish_sign_in(answer).await;
+                }
             }
             Err(e) => set_html(
                 "app",
@@ -106,6 +123,25 @@ fn listen() {
                 }
                 "export" => export().await,
                 "delete" => delete(&id).await,
+                "drive-connect" => {
+                    if let Some(d) = drive::drive() {
+                        d.connect();
+                    }
+                }
+                "drive-sync" => {
+                    if let Some(d) = drive::drive() {
+                        d.sync(true).await;
+                    }
+                }
+                "drive-disconnect" => {
+                    if let Some(d) = drive::drive()
+                        && confirm(
+                            "Disconnect Google Drive? This page stops saving there. The files already in your Drive stay there.",
+                        )
+                    {
+                        d.disconnect().await;
+                    }
+                }
                 _ => {}
             }
         });
@@ -177,12 +213,15 @@ async fn route() {
     let result = match parts.as_slice() {
         [""] => home().await,
         ["history"] => history().await,
-        ["settings"] => app().profile().await.map(|p| views::settings(&p)),
+        ["settings"] => app()
+            .profile()
+            .await
+            .map(|p| maud::html! { (views::settings(&p)) (drive::settings_section()) }),
         ["backup"] => app()
             .history()
             .await
             .map(|r| views::backup(app().today(), r.len())),
-        ["about"] => Ok(views::about()),
+        ["about"] => Ok(views::about(drive::client_id().is_some())),
         ["run", id] => statement(id).await,
         ["edit", id] => edit(id).await,
         ["year"] => year(app().today().year).await,

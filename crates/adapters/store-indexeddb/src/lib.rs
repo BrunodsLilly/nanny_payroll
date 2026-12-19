@@ -2,7 +2,9 @@
 //!
 //! Database `nanny-payroll`, schema version 1:
 //! - object store `runs`, key path `id`, one pay run per record;
-//! - object store `settings`, out-of-line keys, the profile under key `profile`.
+//! - object store `settings`, out-of-line keys, the profile under key `profile`; other adapters
+//!   keep small values there under their own keys (see [`IndexedDbStore::get_value`]), so they
+//!   need no schema change.
 //!
 //! Records are plain JSON-compatible objects, so they are readable in the browser's dev tools.
 
@@ -142,6 +144,50 @@ impl IndexedDbStore {
         self.db
             .transaction_with_str_sequence_and_mode(&names, mode)
             .map_err(|e| err("transaction", e))
+    }
+}
+
+impl IndexedDbStore {
+    /// A value kept in the `settings` object store under `key` (never `profile`), for other
+    /// adapters' small state. `None` when absent.
+    pub async fn get_value<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>, StoreError> {
+        debug_assert_ne!(key, PROFILE_KEY);
+        let tx = self.tx(&[SETTINGS], IdbTransactionMode::Readonly)?;
+        let store = tx.object_store(SETTINGS).map_err(|e| err("settings", e))?;
+        let v = request(
+            &store
+                .get(&JsValue::from_str(key))
+                .map_err(|e| err("load", e))?,
+        )
+        .await
+        .map_err(|e| err("load", e))?;
+        if v.is_undefined() || v.is_null() {
+            Ok(None)
+        } else {
+            from_js(v).map(Some)
+        }
+    }
+
+    /// Store `value` under `key` in the `settings` object store (never `profile`).
+    pub async fn put_value<T: Serialize>(&self, key: &str, value: &T) -> Result<(), StoreError> {
+        debug_assert_ne!(key, PROFILE_KEY);
+        let tx = self.tx(&[SETTINGS], IdbTransactionMode::Readwrite)?;
+        let store = tx.object_store(SETTINGS).map_err(|e| err("settings", e))?;
+        store
+            .put_with_key(&to_js(value)?, &JsValue::from_str(key))
+            .map_err(|e| err("save", e))?;
+        committed(&tx).await.map_err(|e| err("save", e))
+    }
+
+    /// Remove `key` from the `settings` object store (never `profile`). Absent is fine.
+    pub async fn delete_value(&self, key: &str) -> Result<(), StoreError> {
+        debug_assert_ne!(key, PROFILE_KEY);
+        let tx = self.tx(&[SETTINGS], IdbTransactionMode::Readwrite)?;
+        let store = tx.object_store(SETTINGS).map_err(|e| err("settings", e))?;
+        store
+            .delete(&JsValue::from_str(key))
+            .map_err(|e| err("delete", e))?;
+        committed(&tx).await.map_err(|e| err("delete", e))
     }
 }
 

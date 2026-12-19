@@ -557,6 +557,8 @@ dependencies = [
  "js-sys",
  "maud",
  "nanny_app",
+ "nanny_archive_files",
+ "nanny_blob_gdrive",
  "nanny_domain",
  "nanny_render",
  "nanny_store_indexeddb",
