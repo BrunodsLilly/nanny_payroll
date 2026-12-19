@@ -4,6 +4,7 @@
 // built in, Drive stays off until the owner connects, so no request may leave the site.
 // Records a week, downloads its statement, the year summary and the year's statements as PDF
 // and the year's CSV (PDF text read back with pdfjs-dist), reloads, finds it still there,
+// sets fake identity for tax forms and downloads the W-2 copies and the W-2/W-3 entry sheet,
 // exports a backup, restores it in a fresh browser profile, and fails on any console error or
 // Content-Security-Policy violation.
 import { createServer } from 'node:http';
@@ -136,6 +137,51 @@ await page.setInputFiles('input[data-import=csv]', { name: 'past.csv', mimeType:
   buffer: Buffer.from('pay_date,hours,amount_sent\n2026-01-09,40,800\n2026-01-16,32,\n') });
 await page.waitForSelector('text=3 weeks saved');
 check(true, 'CSV import adds past weeks');
+// Tax forms (docs/designs/2026-12-19-tax-forms.md, step 5). Fake identity values only.
+// Three 2026 weeks now: $1,000.00 + $1,000.00 + $800.00 = $2,800.00 of wages.
+await page.goto(url + '#/downloads');
+await page.waitForSelector('text=Tax forms 2026');
+check(await page.isVisible('text=Missing for tax forms') && await page.isVisible('li >> text=Employer EIN')
+  && await page.isVisible('li >> text=Employee SSN last 4'),
+  'Downloads lists what is missing for tax forms');
+check(await page.isVisible('section:has-text("Missing for tax forms") a[href="#/settings"]'),
+  'the missing list links to Settings');
+await page.goto(url + '#/settings');
+await page.waitForSelector('input[name=employer_ein]');
+await page.fill('input[name=employer_ein]', '00-000000');
+await page.click('text=Save settings');
+await page.waitForSelector('.flash.bad >> text=EIN');
+check(true, 'a malformed EIN is refused');
+await page.fill('input[name=employer_ein]', '00-0000000');
+for (const who of ['employer', 'employee']) {
+  await page.fill(`input[name=${who}_street]`, '1 Test Street');
+  await page.fill(`input[name=${who}_city]`, 'Testville');
+  await page.fill(`input[name=${who}_state]`, 'CA');
+  await page.fill(`input[name=${who}_zip]`, '90000');
+}
+await page.fill('input[name=employer_state_id]', '00000000');
+await page.fill('input[name=employee_ssn_last4]', '0000');
+await page.click('text=Save settings');
+await page.waitForSelector('#run-form');
+check(true, 'identity for tax forms saved in Settings');
+await page.goto(url + '#/downloads');
+await page.waitForSelector('text=Tax forms 2026');
+check(!(await page.isVisible('text=Missing for tax forms')), 'the missing list clears once everything is set');
+if (shots) await page.screenshot({ path: `${shots}/2c-tax-forms.png`, fullPage: true });
+const w2Pdf = await download(page, 'button[data-action=download-w2-pdf][data-year="2026"]');
+const w2Text = await pdfText(w2Pdf.bytes);
+check(w2Pdf.name === 'W-2 2026 employee copies.pdf' && isPdf(w2Pdf.bytes) && w2Text.pages >= 4
+  && w2Text.text.includes("Copy B, To Be Filed With Employee's FEDERAL Tax Return.")
+  && w2Text.text.includes('XXX-XX-0000') && w2Text.text.includes('00-0000000')
+  && w2Text.text.includes('1 Wages, tips, other compensation $2,800.00') && w2Text.text.includes('Test Household'),
+  `the W-2 employee copies download as "${w2Pdf.name}", a PDF with the copies and the wages`);
+const entryPdf = await download(page, 'button[data-action=download-w2-entry-pdf][data-year="2026"]');
+const entryText = await pdfText(entryPdf.bytes);
+check(entryPdf.name === 'W-2 W-3 entry sheet 2026.pdf' && isPdf(entryPdf.bytes)
+  && entryText.text.includes('Hshld. emp.') && entryText.text.includes('1 Wages, tips, other compensation 2800.00'),
+  `the W-2 and W-3 entry sheet downloads as "${entryPdf.name}", with the household marker and the wages`);
+check(!/\d{3}-\d{2}-\d{4}/.test(w2Text.text + entryText.text), 'no full SSN in either PDF');
+
 check(outside.length === 0, `no requests leave the site (${outside.length})`);
 await ctx.close();
 

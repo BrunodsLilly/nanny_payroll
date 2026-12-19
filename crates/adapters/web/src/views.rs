@@ -495,4 +495,98 @@ mod tests {
             include_str!("../tests/golden/preview_withholding_off.html")
         );
     }
+
+    // Tax forms (steps 2-5 of docs/designs/2026-12-19-tax-forms.md). Fake identity only.
+
+    fn identity() -> Profile {
+        let a = nanny_domain::Address::new("1 Test Street", "Testville", "CA", "90000").unwrap();
+        Profile {
+            employee_name: "Test Employee".into(),
+            employer_name: "Test Household".into(),
+            pay: PaySettings {
+                hourly_rate: Cents(2850),
+                ..PaySettings::default()
+            },
+            employer_ein: nanny_domain::Ein::parse("00-0000000"),
+            employer_address: Some(a.clone()),
+            employee_address: Some(a),
+            employee_ssn_last4: nanny_domain::SsnLast4::parse("0000"),
+            employer_state_id: Some("00000000".into()),
+            employee_lives_in: true,
+        }
+    }
+
+    #[test]
+    fn downloads_offer_tax_forms_per_year() {
+        let h = downloads(&[2026, 2025], &[]).into_string();
+        for y in [2026, 2025] {
+            assert!(h.contains(&format!("<h3>Tax forms {y}</h3>")), "{h}");
+            assert!(h.contains(&format!(r#"data-action="download-w2-pdf" data-year="{y}">W-2 for the employee (PDF)</button>"#)), "{h}");
+            assert!(h.contains(&format!(r#"data-action="download-w2-entry-pdf" data-year="{y}">W-2 and W-3 entry sheet (PDF)</button>"#)), "{h}");
+        }
+        assert!(!h.contains("Missing for tax forms"));
+    }
+
+    #[test]
+    fn downloads_list_what_is_missing_for_tax_forms_with_a_link_to_settings() {
+        use nanny_app::MissingField::*;
+        let missing = [EmployerEin, EmployeeSsnLast4];
+        let h = downloads(&[2026], &missing).into_string();
+        assert!(h.contains("Missing for tax forms"), "{h}");
+        assert!(
+            h.contains("<li>Employer EIN</li>") && h.contains("<li>Employee SSN last 4</li>"),
+            "{h}"
+        );
+        assert!(h.contains(r##"href="#/settings""##), "{h}");
+        // The forms can still be downloaded, with "(not set)" in their place.
+        assert!(h.contains(r#"data-action="download-w2-pdf""#));
+    }
+
+    #[test]
+    fn downloads_without_years_offer_no_tax_forms() {
+        use nanny_app::MissingField::*;
+        let h = downloads(&[], &[EmployerEin]).into_string();
+        assert!(
+            !h.contains("Tax forms") && !h.contains("Missing for tax forms"),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn settings_has_the_identity_fields_filled_in() {
+        let h = settings(&identity()).into_string();
+        for (name, value) in [
+            ("employer_ein", "00-0000000"),
+            ("employer_street", "1 Test Street"),
+            ("employer_city", "Testville"),
+            ("employer_state", "CA"),
+            ("employer_zip", "90000"),
+            ("employer_state_id", "00000000"),
+            ("employee_street", "1 Test Street"),
+            ("employee_city", "Testville"),
+            ("employee_state", "CA"),
+            ("employee_zip", "90000"),
+            ("employee_ssn_last4", "0000"),
+        ] {
+            assert!(h.contains(&format!(r#"name="{name}""#)), "no input {name}");
+            assert!(
+                h.contains(&format!(
+                    r#"name="{name}" autocomplete="off" value="{value}""#
+                )),
+                "{name} not filled with {value}: {h}"
+            );
+        }
+        assert!(
+            h.contains(r#"name="employee_lives_in" value="1" checked"#),
+            "{h}"
+        );
+        let empty = settings(&Profile::default()).into_string();
+        assert!(
+            empty.contains(r#"name="employer_ein" autocomplete="off" value="""#),
+            "{empty}"
+        );
+        assert!(!empty.contains(r#"name="employee_lives_in" value="1" checked"#));
+        // Never a full SSN field.
+        assert!(!h.contains(r#"name="employee_ssn""#));
+    }
 }

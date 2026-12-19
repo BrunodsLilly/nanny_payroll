@@ -86,4 +86,10 @@ mod tests {
         assert_eq!(statements_name(2026), "Pay statements 2026.pdf");
         assert_eq!(csv_name(2026), "Pay runs 2026.csv");
     }
+
+    #[test]
+    fn tax_form_file_names() {
+        assert_eq!(w2_copies_name(2026), "W-2 2026 employee copies.pdf");
+        assert_eq!(w2_entry_sheet_name(2026), "W-2 W-3 entry sheet 2026.pdf");
+    }
 }

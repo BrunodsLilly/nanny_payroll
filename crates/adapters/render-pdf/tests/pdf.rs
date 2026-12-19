@@ -277,3 +277,103 @@ fn empty_names_and_withholding_off_render() {
     has(&t, "Withholding: federal off, California off");
     assert!(!t.contains("Federal income tax"));
 }
+
+// Tax forms (step 4 of docs/designs/2026-12-19-tax-forms.md): both PDFs carry the fixture
+// figures of crates/domain/tests/fixtures/w2_2026.md as text, with fake identity only.
+
+#[test]
+fn w2_employee_copies_pdf_has_the_copies_and_fixture_figures() {
+    let doc = nanny_document::w2_employee_copies(&test_support::tax_forms());
+    let bytes = pdf(&doc);
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert!(
+        pages(&bytes) >= 4,
+        "three copies and the instructions: {} pages",
+        pages(&bytes)
+    );
+    let t = text(&bytes);
+    has(
+        &t,
+        "Copy B, To Be Filed With Employee's FEDERAL Tax Return.",
+    );
+    has(&t, "Copy C, For EMPLOYEE'S RECORDS.");
+    has(
+        &t,
+        "Copy 2, To Be Filed With Employee's State, City, or Local Income Tax Return.",
+    );
+    has(&t, "Form W-2 Wage and Tax Statement 2026");
+    has(&t, "Department of the Treasury—Internal Revenue Service");
+    has(
+        &t,
+        "This information is being furnished to the Internal Revenue Service.",
+    );
+    has(
+        &t,
+        "a negligence penalty or other sanction may be imposed on you",
+    );
+    has(&t, "XXX-XX-0000");
+    has(&t, "00-0000000");
+    has(&t, "Test Household");
+    has(&t, "Test Employee");
+    has(&t, "1 Test Street, Testville, CA 90000");
+    for (caption, value) in [
+        ("1 Wages, tips, other compensation", "$60,078.00"),
+        ("2 Federal income tax withheld", "$5,060.53"),
+        ("3 Social security wages", "$60,078.00"),
+        ("4 Social security tax withheld", "$3,724.82"),
+        ("5 Medicare wages and tips", "$60,078.00"),
+        ("6 Medicare tax withheld", "$871.14"),
+        ("12a TT", "$270.75"),
+        ("14a Other", "CASDI $781.02"),
+        ("16 State wages, tips, etc.", "$60,078.00"),
+        ("17 State income tax", "$1,820.18"),
+    ] {
+        has(&t, &format!("{caption} {value}"));
+    }
+    has(&t, "Instructions for the employee");
+}
+
+#[test]
+fn w2_entry_sheet_pdf_has_every_box_and_the_household_marker() {
+    let doc = nanny_document::w2_entry_sheet(&test_support::tax_forms());
+    let bytes = pdf(&doc);
+    assert!(bytes.starts_with(b"%PDF-"));
+    let t = text(&bytes);
+    has(&t, "Hshld. emp.");
+    has(&t, "None apply");
+    has(&t, "00-0000000");
+    has(&t, "XXX-XX-0000");
+    for (caption, value) in [
+        ("1 Wages, tips, other compensation", "60078.00"),
+        ("2 Federal income tax withheld", "5060.53"),
+        ("3 Social security wages", "60078.00"),
+        ("4 Social security tax withheld", "3724.82"),
+        ("5 Medicare wages and tips", "60078.00"),
+        ("6 Medicare tax withheld", "871.14"),
+        ("12a Code", "TT"),
+        ("12a Amount", "270.75"),
+        ("14a Other", "CASDI 781.02"),
+        ("16 State wages, tips, etc.", "60078.00"),
+        ("17 State income tax", "1820.18"),
+    ] {
+        has(&t, &format!("{caption} {value}"));
+    }
+    has(&t, "SSA's W-2 Online builds the W-3");
+}
+
+#[test]
+fn tax_form_pdfs_are_deterministic_and_titled_without_names() {
+    let forms = test_support::tax_forms();
+    for doc in [
+        nanny_document::w2_employee_copies(&forms),
+        nanny_document::w2_entry_sheet(&forms),
+    ] {
+        assert_eq!(pdf(&doc), pdf(&doc));
+        let bytes = pdf(&doc);
+        let d = load(&bytes);
+        let title = info(&d).get(b"Title").expect("a title");
+        let title = lopdf::decode_text_string(title).expect("a text string");
+        assert_eq!(title, doc.title);
+        assert!(!title.contains("Test"), "a name in the PDF title: {title}");
+    }
+}

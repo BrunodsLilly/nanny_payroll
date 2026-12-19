@@ -95,3 +95,78 @@ pub fn statement(profile: &Profile, input: WeekInput) -> Statement {
     recompute_year(&mut runs, YEAR).expect("2026 tables");
     Statement::build(&runs, &runs[0], profile)
 }
+
+// ---------------------------------------------------------------------------------------------
+// Tax forms: the fixture year of `crates/domain/tests/fixtures/w2_2026.md`, with fake identity.
+
+/// Every identity field set, to the fake values the tests may use.
+pub fn tax_profile() -> Profile {
+    let address = nanny_domain::Address::new("1 Test Street", "Testville", "CA", "90000")
+        .expect("a valid address");
+    Profile {
+        employee_name: "Test Employee".into(),
+        employer_name: "Test Household".into(),
+        pay: PaySettings {
+            hourly_rate: Cents(2850),
+            sdi_bp: 130,
+            withhold_federal: true,
+            withhold_california: true,
+            ca_allowances: 1,
+            ca_ui_bp: 340,
+        },
+        employer_ein: nanny_domain::Ein::parse("00-0000000"),
+        employer_address: Some(address.clone()),
+        employee_address: Some(address),
+        employee_ssn_last4: nanny_domain::SsnLast4::parse("0000"),
+        employer_state_id: Some("00000000".into()),
+        employee_lives_in: false,
+    }
+}
+
+/// The fixture year's 52 runs for `settings`: 40 h weeks but for weekly overtime, California
+/// daily overtime and sick pay in the weeks the fixture lists.
+pub fn tax_year_runs(settings: &PaySettings) -> Vec<PayRun> {
+    const SPECIAL: [(usize, u32, u32, u32); 7] = [
+        (9, 4500, 0, 0),     // 2026-03-06
+        (11, 3200, 0, 800),  // 2026-03-20
+        (15, 3800, 200, 0),  // 2026-04-17
+        (23, 4400, 200, 0),  // 2026-06-12
+        (30, 4800, 0, 0),    // 2026-07-31
+        (36, 4200, 300, 0),  // 2026-09-11
+        (42, 2400, 0, 1600), // 2026-10-23
+    ];
+    let mut runs: Vec<PayRun> = (0..52)
+        .map(|i| {
+            let (h, daily, sick) = SPECIAL
+                .iter()
+                .find(|s| s.0 == i)
+                .map(|s| (s.1, s.2, s.3))
+                .unwrap_or((4000, 0, 0));
+            PayRun {
+                id: format!("run-{:04}", i + 1),
+                input: WeekInput {
+                    pay_date: friday(i),
+                    hours: Hours(h),
+                    daily_overtime: Hours(daily),
+                    sick_hours_used: Hours(sick),
+                    ..WeekInput::default()
+                },
+                settings: settings.clone(),
+                result: PayResult::default(),
+            }
+        })
+        .collect();
+    recompute_year(&mut runs, YEAR).expect("2026 tables");
+    runs
+}
+
+/// The fixture year's tax forms for `profile` (its pay settings drive the runs).
+pub fn tax_forms_for(profile: &Profile) -> nanny_app::TaxForms {
+    nanny_app::TaxForms::build(YEAR, &tax_year_runs(&profile.pay), profile)
+        .expect("the fixture year has runs")
+}
+
+/// The fixture year's tax forms with every identity field set.
+pub fn tax_forms() -> nanny_app::TaxForms {
+    tax_forms_for(&tax_profile())
+}
