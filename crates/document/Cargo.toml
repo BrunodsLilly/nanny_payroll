@@ -1,0 +1,15 @@
+[package]
+name = "nanny_document"
+description = "Format-neutral documents for nanny payroll (pay statement, year summary, a year of statements) and the DocumentRenderer port that HTML and PDF renderers implement. Knows no HTML or PDF."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Synthetic years for the renderers' tests.
+test-support = []
+
+[dependencies]
+nanny_app = { workspace = true }
+nanny_domain = { workspace = true }

@@ -448,6 +448,7 @@ version = "0.1.0"
 dependencies = [
  "nanny_app",
  "nanny_blob_memory",
+ "nanny_document",
  "nanny_domain",
  "nanny_render",
  "nanny_store_memory",
@@ -481,6 +482,14 @@ dependencies = [
  "nanny_domain",
  "pollster",
  "serde_json",
+]
+
+[[package]]
+name = "nanny_document"
+version = "0.1.0"
+dependencies = [
+ "nanny_app",
+ "nanny_domain",
 ]
 
 [[package]]
@@ -525,6 +534,7 @@ version = "0.1.0"
 dependencies = [
  "maud",
  "nanny_app",
+ "nanny_document",
  "nanny_domain",
 ]
 
@@ -559,6 +569,7 @@ dependencies = [
  "nanny_app",
  "nanny_archive_files",
  "nanny_blob_gdrive",
+ "nanny_document",
  "nanny_domain",
  "nanny_render",
  "nanny_store_indexeddb",

@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 nanny_app = { workspace = true }
 nanny_domain = { workspace = true }
 nanny_store_indexeddb = { workspace = true }
+nanny_document = { workspace = true }
 nanny_render = { workspace = true }
 nanny_archive_files = { workspace = true }
 nanny_blob_gdrive = { workspace = true }

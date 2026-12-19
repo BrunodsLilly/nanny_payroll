@@ -6,9 +6,10 @@ use crate::ports::{
     Archive, Clock, IdGenerator, NoArchive, PayRunStore, SettingsStore, StoreError,
 };
 use crate::profile::Profile;
+use crate::report::{Statement, YearReport};
 use nanny_domain::{
     DomainError, PayResult, PayRun, WeekInput, YearSummary, calculate, newest_first,
-    recompute_year, statement_ytd, validate, year_to_date, years_with_runs,
+    recompute_year, validate, year_to_date, years_with_runs,
 };
 use std::fmt;
 
@@ -211,6 +212,23 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
         Ok(YearSummary::build(year, &self.runs.list().await?))
     }
 
+    /// One run's pay statement, with its year to date. A missing id is [`AppError::NotFound`].
+    pub async fn statement(&self, id: &str) -> Result<Statement> {
+        let all = self.runs.list().await?;
+        let run = all
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or(AppError::NotFound(id.to_string()))?;
+        Ok(Statement::build(&all, run, &self.profile().await?))
+    }
+
+    /// A year's summary and every statement in it, in pay-date order. A year with no runs has
+    /// no statements.
+    pub async fn year_report(&self, year: i32) -> Result<YearReport> {
+        let all = self.runs.list().await?;
+        Ok(YearReport::build(year, &all, &self.profile().await?))
+    }
+
     pub async fn export(&self) -> Result<Backup> {
         let mut runs = self.runs.list().await?;
         newest_first(&mut runs);
@@ -294,23 +312,11 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
         years.sort_unstable();
         years.dedup();
         for y in years {
-            let mut runs: Vec<PayRun> = all
-                .iter()
-                .filter(|r| r.input.pay_date.year == y)
-                .cloned()
-                .collect();
-            newest_first(&mut runs);
-            runs.reverse();
-            for r in &runs {
-                let _ = self
-                    .archive
-                    .save_statement(r, profile, &statement_ytd(all, r))
-                    .await;
+            let report = YearReport::build(y, all, profile);
+            for st in &report.statements {
+                let _ = self.archive.save_statement(st).await;
             }
-            let _ = self
-                .archive
-                .save_year(&YearSummary::build(y, all), &runs)
-                .await;
+            let _ = self.archive.save_year(&report).await;
         }
     }
 }

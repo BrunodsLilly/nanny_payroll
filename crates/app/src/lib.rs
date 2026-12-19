@@ -5,6 +5,7 @@ pub mod backup;
 pub mod csv;
 pub mod ports;
 pub mod profile;
+pub mod report;
 pub mod service;
 
 pub use backup::Backup;
@@ -12,4 +13,5 @@ pub use ports::{
     Archive, ArchiveError, Clock, IdGenerator, NoArchive, PayRunStore, SettingsStore, StoreError,
 };
 pub use profile::Profile;
+pub use report::{Statement, YearReport};
 pub use service::{AppError, ImportReport, Payroll};

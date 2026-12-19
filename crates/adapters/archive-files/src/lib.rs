@@ -1,9 +1,10 @@
 //! The payroll [`Archive`] as a set of files, written through a [`BlobStore`].
 //!
 //! Two layers: [`FilesArchive`] speaks payroll (a statement, a year) and turns it into named
-//! files with `nanny_render`; a [`BlobStore`] only stores bytes under a stable key. So Google
-//! Drive, memory, a local folder or S3 are each a small blob adapter, and the file layout lives
-//! here once.
+//! files through a [`DocumentRenderer`] (the port in `nanny_document`; the HTML one is
+//! `nanny_render::HtmlRenderer`); a [`BlobStore`] only stores bytes under a stable key. So
+//! Google Drive, memory, a local folder or S3 are each a small blob adapter, and the file layout
+//! lives here once. The CSV still comes from `nanny_render::csv`.
 //!
 //! Layout, relative to the archive's folder:
 //!
@@ -14,8 +15,8 @@
 //! | `year/<year>/summary` | `<year>/Year summary <year>.html` |
 //! | `year/<year>/csv` | `<year>/Pay runs <year>.csv` |
 
-use nanny_app::{Archive, ArchiveError, Backup, Profile};
-use nanny_domain::{PayRun, Totals, YearSummary};
+use nanny_app::{Archive, ArchiveError, Backup, Statement, YearReport};
+use nanny_document::DocumentRenderer;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +48,6 @@ pub trait BlobStore {
 }
 
 pub const JSON: &str = "application/json";
-pub const HTML: &str = "text/html";
 pub const CSV: &str = "text/csv";
 
 /// Keys and names of every file in the archive.
@@ -61,17 +61,19 @@ pub mod layout {
         format!("statement/{run_id}")
     }
 
-    pub fn statement_name(run: &PayRun) -> String {
+    /// `ext` without the dot, as the renderer gives it ("html").
+    pub fn statement_name(run: &PayRun, ext: &str) -> String {
         let d = run.input.pay_date;
-        format!("{}/Pay statements/{d} {}.html", d.year, safe(&run.id))
+        format!("{}/Pay statements/{d} {}.{ext}", d.year, safe(&run.id))
     }
 
     pub fn year_summary_key(year: i32) -> String {
         format!("year/{year}/summary")
     }
 
-    pub fn year_summary_name(year: i32) -> String {
-        format!("{year}/Year summary {year}.html")
+    /// `ext` without the dot, as the renderer gives it ("html").
+    pub fn year_summary_name(year: i32, ext: &str) -> String {
+        format!("{year}/Year summary {year}.{ext}")
     }
 
     pub fn year_csv_key(year: i32) -> String {
@@ -97,15 +99,16 @@ pub mod layout {
     }
 }
 
-/// [`Archive`] over any [`BlobStore`].
+/// [`Archive`] over any [`BlobStore`], with statements and year summaries rendered by `H`.
 #[derive(Clone, Debug, Default)]
-pub struct FilesArchive<B> {
+pub struct FilesArchive<B, H> {
     blobs: B,
+    html: H,
 }
 
-impl<B> FilesArchive<B> {
-    pub fn new(blobs: B) -> Self {
-        FilesArchive { blobs }
+impl<B, H> FilesArchive<B, H> {
+    pub fn new(blobs: B, html: H) -> Self {
+        FilesArchive { blobs, html }
     }
 
     pub fn blobs(&self) -> &B {
@@ -113,7 +116,7 @@ impl<B> FilesArchive<B> {
     }
 }
 
-impl<B: BlobStore> Archive for FilesArchive<B> {
+impl<B: BlobStore, H: DocumentRenderer> Archive for FilesArchive<B, H> {
     async fn save_backup(&self, backup: &Backup) -> Result<(), ArchiveError> {
         let json = backup.to_json();
         Ok(self
@@ -127,20 +130,15 @@ impl<B: BlobStore> Archive for FilesArchive<B> {
             .await?)
     }
 
-    async fn save_statement(
-        &self,
-        run: &PayRun,
-        profile: &Profile,
-        ytd: &Totals,
-    ) -> Result<(), ArchiveError> {
-        let html = nanny_render::statement_file(run, profile, ytd);
+    async fn save_statement(&self, st: &Statement) -> Result<(), ArchiveError> {
+        let file = self.html.render(&nanny_document::statement(st));
         Ok(self
             .blobs
             .put(
-                &layout::statement_key(&run.id),
-                &layout::statement_name(run),
-                HTML,
-                html.as_bytes(),
+                &layout::statement_key(&st.run.id),
+                &layout::statement_name(&st.run, file.extension),
+                file.mime,
+                &file.bytes,
             )
             .await?)
     }
@@ -149,18 +147,18 @@ impl<B: BlobStore> Archive for FilesArchive<B> {
         Ok(self.blobs.remove(&layout::statement_key(run_id)).await?)
     }
 
-    async fn save_year(&self, summary: &YearSummary, runs: &[PayRun]) -> Result<(), ArchiveError> {
-        let y = summary.year;
-        let html = nanny_render::year_file(summary);
-        let csv = nanny_render::csv::pay_runs(runs);
+    async fn save_year(&self, report: &YearReport) -> Result<(), ArchiveError> {
+        let y = report.year();
+        let file = self.html.render(&nanny_document::year(report));
+        let csv = nanny_render::csv::pay_runs(&report.runs());
         // Write both, then report the first failure.
         let a = self
             .blobs
             .put(
                 &layout::year_summary_key(y),
-                &layout::year_summary_name(y),
-                HTML,
-                html.as_bytes(),
+                &layout::year_summary_name(y, file.extension),
+                file.mime,
+                &file.bytes,
             )
             .await;
         let b = self

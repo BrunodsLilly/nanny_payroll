@@ -128,10 +128,59 @@ fn backup_round_trip_and_csv_import() {
     );
 }
 
+#[test]
+fn statement_has_the_run_profile_and_year_to_date() {
+    let a = app();
+    block_on(a.save_profile(&profile())).unwrap();
+    let first = block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    let second = block_on(a.record(week("2026-01-16", 3000), None)).unwrap();
+
+    let st = block_on(a.statement(&second.id)).unwrap();
+    assert_eq!(st.run, second);
+    assert_eq!(st.profile, profile());
+    assert_eq!(st.ytd.pay_runs, 2);
+    assert_eq!(st.ytd.gross, first.result.gross + second.result.gross);
+    assert_eq!(block_on(a.statement(&first.id)).unwrap().ytd.pay_runs, 1);
+
+    assert_eq!(
+        block_on(a.statement("run-9999")).unwrap_err(),
+        AppError::NotFound("run-9999".into())
+    );
+}
+
+#[test]
+fn year_report_has_every_statement_in_pay_date_order() {
+    let a = app();
+    block_on(a.save_profile(&profile())).unwrap();
+    let late = block_on(a.record(week("2026-04-10", 4000), None)).unwrap();
+    let early = block_on(a.record(week("2026-01-09", 3000), None)).unwrap();
+
+    let rep = block_on(a.year_report(2026)).unwrap();
+    assert_eq!(rep.year(), 2026);
+    assert_eq!(rep.summary, block_on(a.year_summary(2026)).unwrap());
+    let ids: Vec<&str> = rep.statements.iter().map(|s| s.run.id.as_str()).collect();
+    assert_eq!(ids, [early.id.as_str(), late.id.as_str()]);
+    assert_eq!(rep.statements[0].ytd.pay_runs, 1);
+    assert_eq!(rep.statements[1].ytd.pay_runs, 2);
+    assert_eq!(rep.statements[1].ytd.gross, rep.summary.year_total.gross);
+    assert!(rep.statements.iter().all(|s| s.profile == profile()));
+    assert_eq!(rep.runs(), vec![early, late]);
+}
+
+#[test]
+fn year_report_of_an_empty_year() {
+    let a = app();
+    block_on(a.save_profile(&profile())).unwrap();
+    block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    let rep = block_on(a.year_report(2025)).unwrap();
+    assert_eq!(rep.year(), 2025);
+    assert!(rep.statements.is_empty());
+    assert_eq!(rep.summary.year_total.pay_runs, 0);
+}
+
 // --- Archive calls -------------------------------------------------------------------------
 
-use nanny_app::{Archive, ArchiveError, Backup};
-use nanny_domain::{PayRun, Totals, YearSummary};
+use nanny_app::{Archive, ArchiveError, Backup, Statement, YearReport};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -162,22 +211,21 @@ impl Archive for Recording {
         self.done(format!("backup {} runs", b.runs.len()))
     }
 
-    async fn save_statement(
-        &self,
-        run: &PayRun,
-        _: &Profile,
-        ytd: &Totals,
-    ) -> Result<(), ArchiveError> {
-        self.done(format!("statement {} ytd {}", run.id, ytd.pay_runs))
+    async fn save_statement(&self, st: &Statement) -> Result<(), ArchiveError> {
+        self.done(format!("statement {} ytd {}", st.run.id, st.ytd.pay_runs))
     }
 
     async fn remove_statement(&self, id: &str) -> Result<(), ArchiveError> {
         self.done(format!("remove {id}"))
     }
 
-    async fn save_year(&self, s: &YearSummary, runs: &[PayRun]) -> Result<(), ArchiveError> {
-        let ids: Vec<&str> = runs.iter().map(|r| r.id.as_str()).collect();
-        self.done(format!("year {} {}", s.year, ids.join(",")))
+    async fn save_year(&self, report: &YearReport) -> Result<(), ArchiveError> {
+        let ids: Vec<&str> = report
+            .statements
+            .iter()
+            .map(|st| st.run.id.as_str())
+            .collect();
+        self.done(format!("year {} {}", report.summary.year, ids.join(",")))
     }
 }
 

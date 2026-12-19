@@ -2,26 +2,30 @@
 //! (the page's Content-Security-Policy forbids them).
 
 use maud::{Html, html};
-use nanny_app::Profile;
-use nanny_domain::{Cents, Date, Hours, PayResult, PayRun, Totals, WeekInput, YearSummary};
-use nanny_render::{employer, signed, slip};
+use nanny_app::{Profile, Statement, YearReport};
+use nanny_document::{Slot, employer, signed, slip};
+use nanny_domain::{Cents, Date, Hours, PayResult, PayRun, WeekInput};
 
-/// The pay statement page: the shared statement with this page's buttons on top.
-pub fn statement(run: &PayRun, profile: &Profile, ytd: &Totals) -> Html {
+/// The pay statement page: the shared statement document with this page's buttons on top.
+pub fn statement(st: &Statement) -> Html {
+    let id = &st.run.id;
     let actions = html! {
         div.no-print.actions {
             button type="button" data-action="print" { "Print or save as PDF" }
-            a.button.secondary href={ "#/edit/" (run.id) } { "Edit" }
-            button.danger type="button" data-action="delete" data-id=(run.id) { "Delete" }
+            a.button.secondary href={ "#/edit/" (id) } { "Edit" }
+            button.danger type="button" data-action="delete" data-id=(id) { "Delete" }
         }
     };
-    nanny_render::statement(run, profile, ytd, actions)
+    nanny_render::html(
+        &nanny_document::statement(st),
+        &[(Slot::StatementActions, actions)],
+    )
 }
 
-/// The year page: the shared summary with links to the other years.
-pub fn year(sum: &YearSummary, years: &[i32]) -> Html {
-    let nav = html! { @for y in years { a href={ "#/year/" (y) } { (y) } " " } };
-    nanny_render::year(sum, Some(nav))
+/// The year page: the shared summary document with links to the other years.
+pub fn year(report: &YearReport, years: &[i32]) -> Html {
+    let nav = html! { p { @for y in years { a href={ "#/year/" (y) } { (y) } " " } } };
+    nanny_render::html(&nanny_document::year(report), &[(Slot::YearLinks, nav)])
 }
 
 pub fn error(msg: &str) -> Html {
@@ -83,11 +87,11 @@ pub fn preview(r: &PayResult, rate: Cents) -> Html {
         @for w in &r.warnings { p.flash.warn { (w.message()) } }
         details open {
             summary { "Pay slip" }
-            (slip(r, rate))
+            (nanny_render::block(&slip(r, rate)))
         }
         details {
             summary { "Your taxes this week" }
-            (employer(r))
+            (nanny_render::block(&employer(r)))
         }
     }
 }
@@ -220,10 +224,22 @@ pub fn about(drive_available: bool) -> Html {
 #[cfg(test)]
 mod tests {
     //! The statement and year pages render the same HTML as before they moved to
-    //! `nanny_render`. The golden files were captured from `master` (e7a84dd) on this
-    //! synthetic run.
+    //! `nanny_render` and then to the document model. `statement.html` and `year.html` were
+    //! captured from `master` (e7a84dd) on this synthetic run; the others from `de38fe2`.
     use super::*;
-    use nanny_domain::{PaySettings, TaxTable, YearToDate, calculate};
+    use nanny_domain::{PaySettings, TaxTable, Totals, YearSummary, YearToDate, calculate};
+
+    fn st(run: &PayRun, profile: &Profile, ytd: &Totals) -> Statement {
+        Statement {
+            run: run.clone(),
+            profile: profile.clone(),
+            ytd: ytd.clone(),
+        }
+    }
+
+    fn report(runs: &[PayRun], profile: &Profile) -> YearReport {
+        YearReport::build(2026, runs, profile)
+    }
 
     fn synthetic() -> (PayRun, Profile, YearSummary) {
         let settings = PaySettings {
@@ -262,17 +278,196 @@ mod tests {
     fn statement_html_unchanged() {
         let (run, profile, sum) = synthetic();
         assert_eq!(
-            statement(&run, &profile, &sum.year_total).into_string(),
+            statement(&st(&run, &profile, &sum.year_total)).into_string(),
             include_str!("../tests/golden/statement.html")
         );
     }
 
     #[test]
     fn year_html_unchanged() {
-        let (_, _, sum) = synthetic();
+        let (run, profile, sum) = synthetic();
+        let rep = report(&[run], &profile);
+        assert_eq!(rep.summary, sum);
         assert_eq!(
-            year(&sum, &[2026, 2025]).into_string(),
+            year(&rep, &[2026, 2025]).into_string(),
             include_str!("../tests/golden/year.html")
+        );
+    }
+
+    // More goldens, captured from `de38fe2` before the statement and year moved to the
+    // document model, for the branches the two above miss. Synthetic data only.
+
+    /// One run on its own, its result computed as the first of its year plus `prior_gross`.
+    fn run_with(id: &str, input: WeekInput, settings: PaySettings, prior_gross: i64) -> PayRun {
+        let table = TaxTable::for_year(input.pay_date.year).unwrap();
+        let ytd = YearToDate {
+            gross: Cents(prior_gross),
+        };
+        let result = calculate(&input, &settings, ytd, &table);
+        PayRun {
+            id: id.into(),
+            input,
+            settings,
+            result,
+        }
+    }
+
+    fn named(pay: &PaySettings) -> Profile {
+        Profile {
+            employee_name: "Test Employee".into(),
+            employer_name: "Test Household".into(),
+            pay: pay.clone(),
+        }
+    }
+
+    /// Empty names, withholding off (federal and California), 2 allowances, an odd-cent rate
+    /// (overtime rate rounds), "1 hour" of sick pay, a note and no amount sent.
+    fn empty_names_withholding_off() -> (PayRun, Profile) {
+        let settings = PaySettings {
+            hourly_rate: Cents(2333),
+            withhold_federal: false,
+            withhold_california: false,
+            ca_allowances: 2,
+            ..PaySettings::default()
+        };
+        let input = WeekInput {
+            pay_date: Date::new(2026, 2, 6).unwrap(),
+            hours: Hours(4200),
+            daily_overtime: Hours(0),
+            sick_hours_used: Hours(100),
+            amount_sent: None,
+            note: "Synthetic note only".into(),
+        };
+        let run = run_with("run-0101", input, settings, 0);
+        let profile = Profile {
+            employee_name: String::new(),
+            employer_name: String::new(),
+            pay: run.settings.clone(),
+        };
+        (run, profile)
+    }
+
+    /// Federal on, California off, 2 allowances; the amount sent is more than net; no note.
+    fn sent_over_net() -> (PayRun, Profile) {
+        let settings = PaySettings {
+            hourly_rate: Cents(2400),
+            withhold_federal: true,
+            withhold_california: false,
+            ca_allowances: 2,
+            ..PaySettings::default()
+        };
+        let mut input = WeekInput {
+            pay_date: Date::new(2026, 5, 15).unwrap(),
+            hours: Hours(3800),
+            ..WeekInput::default()
+        };
+        let net = run_with("x", input.clone(), settings.clone(), 0).result.net;
+        input.amount_sent = Some(net + Cents(1234));
+        let run = run_with("run-0102", input, settings, 0);
+        let profile = named(&run.settings);
+        (run, profile)
+    }
+
+    /// Federal off, California on, 0 allowances; the amount sent equals net; no note.
+    fn sent_equals_net() -> (PayRun, Profile) {
+        let settings = PaySettings {
+            hourly_rate: Cents(3000),
+            withhold_federal: false,
+            withhold_california: true,
+            ca_allowances: 0,
+            ..PaySettings::default()
+        };
+        let mut input = WeekInput {
+            pay_date: Date::new(2026, 8, 21).unwrap(),
+            hours: Hours(4000),
+            ..WeekInput::default()
+        };
+        let net = run_with("x", input.clone(), settings.clone(), 250_000)
+            .result
+            .net;
+        input.amount_sent = Some(net);
+        let run = run_with("run-0103", input, settings, 250_000);
+        let profile = named(&run.settings);
+        (run, profile)
+    }
+
+    #[test]
+    fn statement_empty_names_withholding_off_unchanged() {
+        let (run, profile) = empty_names_withholding_off();
+        assert_eq!(
+            statement(&Statement::build(
+                std::slice::from_ref(&run),
+                &run,
+                &profile
+            ))
+            .into_string(),
+            include_str!("../tests/golden/statement_empty_names_withholding_off.html")
+        );
+    }
+
+    #[test]
+    fn statement_sent_over_net_unchanged() {
+        let (run, profile) = sent_over_net();
+        assert_eq!(
+            statement(&Statement::build(
+                std::slice::from_ref(&run),
+                &run,
+                &profile
+            ))
+            .into_string(),
+            include_str!("../tests/golden/statement_sent_over_net.html")
+        );
+    }
+
+    #[test]
+    fn statement_sent_equals_net_unchanged() {
+        let (run, profile) = sent_equals_net();
+        assert_eq!(
+            statement(&Statement::build(
+                std::slice::from_ref(&run),
+                &run,
+                &profile
+            ))
+            .into_string(),
+            include_str!("../tests/golden/statement_sent_equals_net.html")
+        );
+    }
+
+    /// Runs in three quarters (one in Q4 left empty), sent over and under net, one link.
+    #[test]
+    fn year_quarters_unchanged() {
+        let (a, _) = empty_names_withholding_off();
+        let (b, profile) = sent_over_net();
+        let (c, _) = sent_equals_net();
+        let mut runs = vec![a, b, c];
+        nanny_domain::recompute_year(&mut runs, 2026).unwrap();
+        assert_eq!(
+            year(&report(&runs, &profile), &[2026]).into_string(),
+            include_str!("../tests/golden/year_quarters.html")
+        );
+    }
+
+    /// The preview's pay slip and employer tables: overtime, sick pay, both income taxes, and
+    /// the warning for an amount sent that differs from net.
+    #[test]
+    fn preview_full_unchanged() {
+        let (run, _, _) = synthetic();
+        assert_eq!(
+            preview(&run.result, run.settings.hourly_rate).into_string(),
+            include_str!("../tests/golden/preview_full.html")
+        );
+    }
+
+    /// The preview with withholding off, an odd-cent rate and a very long week.
+    #[test]
+    fn preview_withholding_off_unchanged() {
+        let (mut run, _) = empty_names_withholding_off();
+        run.input.hours = Hours(6500);
+        run.input.daily_overtime = Hours(300);
+        let r = run_with("x", run.input.clone(), run.settings.clone(), 0).result;
+        assert_eq!(
+            preview(&r, run.settings.hourly_rate).into_string(),
+            include_str!("../tests/golden/preview_withholding_off.html")
         );
     }
 }

@@ -1,15 +1,15 @@
-//! Rendering shared by the driving adapters and the file archive: the pay statement and the
-//! year summary as Maud HTML, self-contained HTML files of both, and the pay-run CSV.
-//! Pure functions of domain values; no I/O.
+//! Rendering for the driving adapters and the file archive: documents from `nanny_document` as
+//! Maud HTML (in a page, with the driver's slots) and as self-contained HTML files (the
+//! [`HtmlRenderer`] adapter of the `DocumentRenderer` port), and the pay-run CSV. Pure
+//! functions; no I/O.
 
 pub mod csv;
 mod html;
 
-pub use html::{employer, hrs, minus, pct, row, signed, slip, statement, year};
+pub use html::{block, html};
 
 use maud::{DOCTYPE, Html, html};
-use nanny_app::Profile;
-use nanny_domain::{PayRun, Totals, YearSummary};
+use nanny_document::{Document, DocumentRenderer, Rendered};
 
 const PAGE_CSS: &str = include_str!("page.css");
 
@@ -30,15 +30,16 @@ pub fn page(title: &str, body: Html) -> String {
     .into_string()
 }
 
-/// The pay statement for one run, as a file.
-pub fn statement_file(run: &PayRun, profile: &Profile, ytd: &Totals) -> String {
-    page(
-        &format!("Pay statement {}", run.input.pay_date),
-        statement(run, profile, ytd, html! {}),
-    )
-}
+/// Documents as self-contained HTML files ([`page`]); slots render nothing.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HtmlRenderer;
 
-/// The year summary, as a file.
-pub fn year_file(sum: &YearSummary) -> String {
-    page(&format!("{} summary", sum.year), year(sum, None))
+impl DocumentRenderer for HtmlRenderer {
+    fn render(&self, doc: &Document) -> Rendered {
+        Rendered {
+            bytes: page(&doc.title, html::html(doc, &[])).into_bytes(),
+            mime: "text/html",
+            extension: "html",
+        }
+    }
 }

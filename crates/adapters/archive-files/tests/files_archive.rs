@@ -4,10 +4,17 @@ use nanny_app::{Payroll, Profile, csv};
 use nanny_archive_files::FilesArchive;
 use nanny_blob_memory::{MemoryBlobs, Write};
 use nanny_domain::{Cents, Date, Hours, PaySettings, WeekInput};
+use nanny_render::HtmlRenderer;
 use nanny_store_memory::{FixedClock, MemoryStore, SequentialIds};
 use pollster::block_on;
 
-type App = Payroll<MemoryStore, MemoryStore, FixedClock, SequentialIds, FilesArchive<MemoryBlobs>>;
+type App = Payroll<
+    MemoryStore,
+    MemoryStore,
+    FixedClock,
+    SequentialIds,
+    FilesArchive<MemoryBlobs, HtmlRenderer>,
+>;
 
 fn app() -> (App, MemoryBlobs) {
     let store = MemoryStore::default();
@@ -18,7 +25,7 @@ fn app() -> (App, MemoryBlobs) {
         FixedClock(Date::new(2026, 12, 18).unwrap()),
         SequentialIds::default(),
     )
-    .with_archive(FilesArchive::new(blobs.clone()));
+    .with_archive(FilesArchive::new(blobs.clone(), HtmlRenderer));
     block_on(a.save_profile(&Profile {
         employee_name: "Test Employee".into(),
         employer_name: "Test Household".into(),
@@ -209,4 +216,31 @@ fn a_failing_blob_store_never_fails_payroll() {
     blobs.set_failing(false);
     block_on(a.record(week("2026-01-16", 4000), None)).unwrap();
     assert_eq!(blobs.keys().len(), 4);
+}
+
+/// The self-contained statement and year files are byte for byte what `de38fe2` wrote, so the
+/// move to the document model changes no file in anyone's Drive. Synthetic data only.
+#[test]
+fn statement_and_year_files_unchanged() {
+    let (a, blobs) = app();
+    block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    let mut w = week("2026-04-17", 4650);
+    w.daily_overtime = Hours(150);
+    w.sick_hours_used = Hours(400);
+    w.amount_sent = Some(Cents(98_000));
+    w.note = "Synthetic week & <test>".into();
+    block_on(a.record(w, None)).unwrap();
+    for (key, golden) in [
+        (
+            "statement/run-0001",
+            include_str!("golden/statement_file.html"),
+        ),
+        (
+            "statement/run-0002",
+            include_str!("golden/statement_file_ytd.html"),
+        ),
+        ("year/2026/summary", include_str!("golden/year_file.html")),
+    ] {
+        assert_eq!(blobs.get(key).unwrap().text(), golden, "{key}");
+    }
 }

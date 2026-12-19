@@ -25,11 +25,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Legacy crates (core, cli, server) are left as they were; checks cover the new crates.
       - name: Format
-        run: cargo fmt --check -p nanny_domain -p nanny_app -p nanny_render -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli -p nanny_store_indexeddb -p nanny_web
+        run: cargo fmt --check -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli -p nanny_store_indexeddb -p nanny_web
       - name: Lint (host crates)
-        run: cargo clippy -p nanny_domain -p nanny_app -p nanny_render -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli --all-targets -- -D warnings
+        run: cargo clippy -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli --all-targets -- -D warnings
       - name: Lint (browser crates)
-        run: cargo clippy -p nanny_web -p nanny_store_indexeddb --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy -p nanny_web -p nanny_store_indexeddb -p nanny_document --target wasm32-unknown-unknown -- -D warnings
       - name: Test
         run: cargo test
       - name: Test web views (native; statement and year HTML unchanged)

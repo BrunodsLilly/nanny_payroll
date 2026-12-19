@@ -8,6 +8,7 @@ members = [
     # Hexagonal core.
     "crates/domain",
     "crates/app",
+    "crates/document",
     "crates/render",
     # Driven adapters.
     "crates/adapters/store-memory",
@@ -25,6 +26,7 @@ default-members = [
     "crates/server",
     "crates/domain",
     "crates/app",
+    "crates/document",
     "crates/render",
     "crates/adapters/store-memory",
     "crates/adapters/archive-files",
@@ -45,6 +47,7 @@ nanny_domain = { path = "crates/domain" }
 nanny_app = { path = "crates/app" }
 nanny_store_memory = { path = "crates/adapters/store-memory" }
 nanny_store_indexeddb = { path = "crates/adapters/store-indexeddb" }
+nanny_document = { path = "crates/document" }
 nanny_render = { path = "crates/render" }
 nanny_archive_files = { path = "crates/adapters/archive-files" }
 nanny_blob_memory = { path = "crates/adapters/blob-memory" }

@@ -6,7 +6,8 @@
 
 use crate::backup::Backup;
 use crate::profile::Profile;
-use nanny_domain::{Date, PayRun, Totals, YearSummary};
+use crate::report::{Statement, YearReport};
+use nanny_domain::{Date, PayRun};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,16 +64,11 @@ pub trait Archive {
     /// Everything, in the backup format.
     async fn save_backup(&self, backup: &Backup) -> Result<(), ArchiveError>;
     /// One run's pay statement, with its year-to-date totals.
-    async fn save_statement(
-        &self,
-        run: &PayRun,
-        profile: &Profile,
-        ytd: &Totals,
-    ) -> Result<(), ArchiveError>;
+    async fn save_statement(&self, statement: &Statement) -> Result<(), ArchiveError>;
     /// The statement of a run that no longer exists.
     async fn remove_statement(&self, run_id: &str) -> Result<(), ArchiveError>;
-    /// A year's summary and its runs, in pay-date order.
-    async fn save_year(&self, summary: &YearSummary, runs: &[PayRun]) -> Result<(), ArchiveError>;
+    /// A year's summary and its statements, in pay-date order.
+    async fn save_year(&self, report: &YearReport) -> Result<(), ArchiveError>;
 }
 
 /// No archive: the default, which keeps nothing.
@@ -84,12 +80,7 @@ impl Archive for NoArchive {
         Ok(())
     }
 
-    async fn save_statement(
-        &self,
-        _: &PayRun,
-        _: &Profile,
-        _: &Totals,
-    ) -> Result<(), ArchiveError> {
+    async fn save_statement(&self, _: &Statement) -> Result<(), ArchiveError> {
         Ok(())
     }
 
@@ -97,7 +88,7 @@ impl Archive for NoArchive {
         Ok(())
     }
 
-    async fn save_year(&self, _: &YearSummary, _: &[PayRun]) -> Result<(), ArchiveError> {
+    async fn save_year(&self, _: &YearReport) -> Result<(), ArchiveError> {
         Ok(())
     }
 }

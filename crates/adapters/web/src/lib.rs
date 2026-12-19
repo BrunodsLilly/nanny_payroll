@@ -13,7 +13,8 @@ use drive::{Drive, DriveBlobs};
 use maud::Html;
 use nanny_app::{AppError, Payroll};
 use nanny_archive_files::FilesArchive;
-use nanny_domain::{WeekInput, statement_ytd, years_with_runs};
+use nanny_domain::{WeekInput, years_with_runs};
+use nanny_render::HtmlRenderer;
 use nanny_store_indexeddb::IndexedDbStore;
 use platform::{BrowserClock, BrowserIds, by_id, confirm, document, go, hash, set_html};
 use std::cell::RefCell;
@@ -23,8 +24,13 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Event, HtmlFormElement, HtmlInputElement};
 
-type App =
-    Payroll<IndexedDbStore, IndexedDbStore, BrowserClock, BrowserIds, FilesArchive<DriveBlobs>>;
+type App = Payroll<
+    IndexedDbStore,
+    IndexedDbStore,
+    BrowserClock,
+    BrowserIds,
+    FilesArchive<DriveBlobs, HtmlRenderer>,
+>;
 
 thread_local! {
     static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
@@ -45,7 +51,7 @@ pub fn start() {
                     Some(id) => Some(Drive::open(id, store.clone()).await),
                     None => None,
                 };
-                let archive = FilesArchive::new(DriveBlobs(drive.clone()));
+                let archive = FilesArchive::new(DriveBlobs(drive.clone()), HtmlRenderer);
                 let app = Payroll::new(store.clone(), store, BrowserClock, BrowserIds)
                     .with_archive(archive);
                 APP.with(|a| *a.borrow_mut() = Some(Rc::new(app)));
@@ -265,10 +271,7 @@ async fn history() -> Result<Html, AppError> {
 }
 
 async fn statement(id: &str) -> Result<Html, AppError> {
-    let a = app();
-    let run = a.get(id).await?;
-    let ytd = statement_ytd(&a.history().await?, &run);
-    Ok(views::statement(&run, &a.profile().await?, &ytd))
+    Ok(views::statement(&app().statement(id).await?))
 }
 
 async fn year(y: i32) -> Result<Html, AppError> {
@@ -279,7 +282,7 @@ async fn year(y: i32) -> Result<Html, AppError> {
         years.push(y);
         years.sort_unstable_by(|a, b| b.cmp(a));
     }
-    Ok(views::year(&a.year_summary(y).await?, &years))
+    Ok(views::year(&a.year_report(y).await?, &years))
 }
 
 fn run_form() -> Option<HtmlFormElement> {
