@@ -8,7 +8,7 @@ mod views;
 
 use maud::Html;
 use nanny_app::{AppError, Payroll};
-use nanny_domain::{PayRun, WeekInput, YearSummary, years_with_runs};
+use nanny_domain::{WeekInput, statement_ytd, years_with_runs};
 use nanny_store_indexeddb::IndexedDbStore;
 use platform::{BrowserClock, BrowserIds, by_id, confirm, document, go, hash, set_html};
 use std::cell::RefCell;
@@ -228,13 +228,7 @@ async fn history() -> Result<Html, AppError> {
 async fn statement(id: &str) -> Result<Html, AppError> {
     let a = app();
     let run = a.get(id).await?;
-    let all = a.history().await?;
-    let upto: Vec<PayRun> = all
-        .into_iter()
-        .filter(|r| r.input.pay_date.year == run.input.pay_date.year)
-        .filter(|r| (r.input.pay_date, &r.id) <= (run.input.pay_date, &run.id))
-        .collect();
-    let ytd = YearSummary::build(run.input.pay_date.year, &upto).year_total;
+    let ytd = statement_ytd(&a.history().await?, &run);
     Ok(views::statement(&run, &a.profile().await?, &ytd))
 }
 

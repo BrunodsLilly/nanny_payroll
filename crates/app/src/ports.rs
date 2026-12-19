@@ -4,8 +4,9 @@
 //! WebAssembly in the browser is single-threaded; a multi-threaded adapter can still implement
 //! these by blocking or by wrapping.
 
+use crate::backup::Backup;
 use crate::profile::Profile;
-use nanny_domain::{Date, PayRun};
+use nanny_domain::{Date, PayRun, Totals, YearSummary};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,4 +42,62 @@ pub trait Clock {
 
 pub trait IdGenerator {
     fn next_id(&self) -> String;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveError(pub String);
+
+impl fmt::Display for ArchiveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Archive error: {}", self.0)
+    }
+}
+
+impl std::error::Error for ArchiveError {}
+
+/// A readable copy of the payroll kept outside the store of record (for example, files in the
+/// owner's cloud drive). The use cases call it after each change and ignore its errors: an
+/// archive that fails never fails payroll. Adapters keep track of what they could not write.
+#[allow(async_fn_in_trait)]
+pub trait Archive {
+    /// Everything, in the backup format.
+    async fn save_backup(&self, backup: &Backup) -> Result<(), ArchiveError>;
+    /// One run's pay statement, with its year-to-date totals.
+    async fn save_statement(
+        &self,
+        run: &PayRun,
+        profile: &Profile,
+        ytd: &Totals,
+    ) -> Result<(), ArchiveError>;
+    /// The statement of a run that no longer exists.
+    async fn remove_statement(&self, run_id: &str) -> Result<(), ArchiveError>;
+    /// A year's summary and its runs, in pay-date order.
+    async fn save_year(&self, summary: &YearSummary, runs: &[PayRun]) -> Result<(), ArchiveError>;
+}
+
+/// No archive: the default, which keeps nothing.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoArchive;
+
+impl Archive for NoArchive {
+    async fn save_backup(&self, _: &Backup) -> Result<(), ArchiveError> {
+        Ok(())
+    }
+
+    async fn save_statement(
+        &self,
+        _: &PayRun,
+        _: &Profile,
+        _: &Totals,
+    ) -> Result<(), ArchiveError> {
+        Ok(())
+    }
+
+    async fn remove_statement(&self, _: &str) -> Result<(), ArchiveError> {
+        Ok(())
+    }
+
+    async fn save_year(&self, _: &YearSummary, _: &[PayRun]) -> Result<(), ArchiveError> {
+        Ok(())
+    }
 }

@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 nanny_app = { workspace = true }
 nanny_domain = { workspace = true }
 nanny_store_indexeddb = { workspace = true }
+nanny_render = { workspace = true }
 maud = { workspace = true }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"

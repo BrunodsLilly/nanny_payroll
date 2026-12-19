@@ -14,5 +14,5 @@ pub use date::Date;
 pub use money::{Cents, Hours};
 pub use pay::{PayResult, PaySettings, Warning, WeekInput, YearToDate, calculate};
 pub use run::{DomainError, PayRun, newest_first, recompute_year, validate, year_to_date};
-pub use summary::{Totals, W2, YearSummary, years_with_runs};
+pub use summary::{Totals, W2, YearSummary, statement_ytd, years_with_runs};
 pub use table::TaxTable;

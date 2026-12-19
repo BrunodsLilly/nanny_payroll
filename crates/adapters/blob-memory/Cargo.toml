@@ -1,0 +1,10 @@
+[package]
+name = "nanny_blob_memory"
+description = "In-memory BlobStore for nanny payroll tests: keeps the files and logs every write."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nanny_archive_files = { workspace = true }

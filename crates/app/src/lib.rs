@@ -8,6 +8,8 @@ pub mod profile;
 pub mod service;
 
 pub use backup::Backup;
-pub use ports::{Clock, IdGenerator, PayRunStore, SettingsStore, StoreError};
+pub use ports::{
+    Archive, ArchiveError, Clock, IdGenerator, NoArchive, PayRunStore, SettingsStore, StoreError,
+};
 pub use profile::Profile;
 pub use service::{AppError, ImportReport, Payroll};

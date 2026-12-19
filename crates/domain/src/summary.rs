@@ -133,6 +133,19 @@ impl YearSummary {
     }
 }
 
+/// Year-to-date totals for a pay statement: every run in `run`'s year up to and including it
+/// (by pay date, then id).
+pub fn statement_ytd(runs: &[PayRun], run: &PayRun) -> Totals {
+    let key = (run.input.pay_date, run.id.as_str());
+    let upto: Vec<PayRun> = runs
+        .iter()
+        .filter(|r| r.input.pay_date.year == run.input.pay_date.year)
+        .filter(|r| (r.input.pay_date, r.id.as_str()) <= key)
+        .cloned()
+        .collect();
+    YearSummary::build(run.input.pay_date.year, &upto).year_total
+}
+
 /// Years that have pay runs, newest first.
 pub fn years_with_runs(runs: &[PayRun]) -> Vec<i32> {
     let mut y: Vec<i32> = runs.iter().map(|r| r.input.pay_date.year).collect();

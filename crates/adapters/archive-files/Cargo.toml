@@ -1,0 +1,17 @@
+[package]
+name = "nanny_archive_files"
+description = "The payroll Archive as files: renders statements, year summaries, the CSV and the backup, and writes them through a BlobStore port (Google Drive, memory, later a folder or S3)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nanny_app = { workspace = true }
+nanny_domain = { workspace = true }
+nanny_render = { workspace = true }
+
+[dev-dependencies]
+nanny_blob_memory = { workspace = true }
+nanny_store_memory = { workspace = true }
+pollster = "0.4"

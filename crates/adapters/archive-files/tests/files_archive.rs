@@ -1,0 +1,212 @@
+//! `FilesArchive` driven by the real use cases, over the in-memory blob store.
+
+use nanny_app::{Payroll, Profile, csv};
+use nanny_archive_files::FilesArchive;
+use nanny_blob_memory::{MemoryBlobs, Write};
+use nanny_domain::{Cents, Date, Hours, PaySettings, WeekInput};
+use nanny_store_memory::{FixedClock, MemoryStore, SequentialIds};
+use pollster::block_on;
+
+type App = Payroll<MemoryStore, MemoryStore, FixedClock, SequentialIds, FilesArchive<MemoryBlobs>>;
+
+fn app() -> (App, MemoryBlobs) {
+    let store = MemoryStore::default();
+    let blobs = MemoryBlobs::default();
+    let a = Payroll::new(
+        store.clone(),
+        store,
+        FixedClock(Date::new(2026, 12, 18).unwrap()),
+        SequentialIds::default(),
+    )
+    .with_archive(FilesArchive::new(blobs.clone()));
+    block_on(a.save_profile(&Profile {
+        employee_name: "Test Employee".into(),
+        employer_name: "Test Household".into(),
+        pay: PaySettings {
+            hourly_rate: Cents(2500),
+            ..PaySettings::default()
+        },
+    }))
+    .unwrap();
+    blobs.take_log();
+    (a, blobs)
+}
+
+fn week(date: &str, hours: u32) -> WeekInput {
+    WeekInput {
+        pay_date: Date::parse(date).unwrap(),
+        hours: Hours(hours),
+        ..WeekInput::default()
+    }
+}
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+#[test]
+fn recording_a_run_writes_the_four_files() {
+    let (a, blobs) = app();
+    let run = block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    assert_eq!(
+        blobs.take_changes(),
+        (
+            s(&[
+                "backup",
+                "statement/run-0001",
+                "year/2026/csv",
+                "year/2026/summary"
+            ]),
+            vec![]
+        )
+    );
+
+    let st = blobs.get("statement/run-0001").unwrap();
+    assert_eq!(st.name, "2026/Pay statements/2026-01-09 run-0001.html");
+    assert_eq!(st.mime, "text/html");
+    let html = st.text();
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert!(html.contains("<title>Pay statement 2026-01-09</title>"));
+    assert!(html.contains("Test Employee") && html.contains("Test Household"));
+    assert!(html.contains(&run.result.net.to_string()));
+    assert!(html.contains("<style>"));
+    // Self-contained: no scripts, no buttons, nothing fetched from elsewhere.
+    for bad in ["<script", "<button", "<link", "src=", "href=", "http"] {
+        assert!(!html.contains(bad), "statement contains {bad}");
+    }
+
+    let year = blobs.get("year/2026/summary").unwrap();
+    assert_eq!(year.name, "2026/Year summary 2026.html");
+    assert!(year.text().contains("2026 summary") && year.text().contains("W-2 figures"));
+    assert!(!year.text().contains("href="));
+
+    let csv_blob = blobs.get("year/2026/csv").unwrap();
+    assert_eq!(
+        (csv_blob.name.as_str(), csv_blob.mime.as_str()),
+        ("2026/Pay runs 2026.csv", "text/csv")
+    );
+    let rows = csv::parse(csv_blob.text()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].input, run.input);
+    assert_eq!(rows[0].hourly_rate, Some(Cents(2500)));
+    assert!(
+        csv_blob.text().contains(",1000.00,"),
+        "gross as a plain decimal"
+    );
+
+    let backup = blobs.get("backup").unwrap();
+    assert_eq!(
+        (backup.name.as_str(), backup.mime.as_str()),
+        ("nanny-payroll-backup.json", "application/json")
+    );
+    let b = nanny_app::Backup::from_json(backup.text()).unwrap();
+    assert_eq!(b.runs, vec![run]);
+}
+
+#[test]
+fn an_edit_rewrites_only_the_statements_that_moved() {
+    let (a, blobs) = app();
+    let mut ids = Vec::new();
+    for d in 1..=8 {
+        let date = format!("2026-03-{:02}", d);
+        ids.push(block_on(a.record(week(&date, 4000), None)).unwrap().id);
+    }
+    // Week 8 is past the $7,000 FUTA and UI wage base.
+    assert_eq!(block_on(a.get(&ids[7])).unwrap().result.futa, Cents::ZERO);
+    blobs.take_log();
+
+    // Halve week 5. Weeks 1 to 4 are untouched; 5 changes; 6 and 7 have new year-to-date
+    // figures; 8 moves back under the wage base.
+    block_on(a.record(week("2026-03-05", 2000), Some(ids[4].clone()))).unwrap();
+    assert!(block_on(a.get(&ids[7])).unwrap().result.futa > Cents::ZERO);
+    let log = blobs.take_log();
+    let written: Vec<&str> = log
+        .iter()
+        .filter_map(|w| match w {
+            Write::Put { key, .. } => Some(key.as_str()),
+            Write::Remove { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        written.len(),
+        8 + 3,
+        "every statement offered, then year, csv, backup"
+    );
+    let changed: Vec<String> = log
+        .into_iter()
+        .filter_map(|w| match w {
+            Write::Put { key, changed: true } => Some(key),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        changed,
+        s(&[
+            "statement/run-0005",
+            "statement/run-0006",
+            "statement/run-0007",
+            "statement/run-0008",
+            "year/2026/summary",
+            "year/2026/csv",
+            "backup"
+        ])
+    );
+}
+
+#[test]
+fn deleting_a_run_removes_its_statement() {
+    let (a, blobs) = app();
+    for d in ["2026-01-09", "2026-01-16", "2026-01-23"] {
+        block_on(a.record(week(d, 4000), None)).unwrap();
+    }
+    blobs.take_log();
+    block_on(a.delete("run-0002")).unwrap();
+    assert_eq!(
+        blobs.take_changes(),
+        (
+            s(&[
+                "backup",
+                "statement/run-0003",
+                "year/2026/csv",
+                "year/2026/summary"
+            ]),
+            s(&["statement/run-0002"])
+        )
+    );
+    assert!(blobs.get("statement/run-0002").is_none());
+    assert_eq!(
+        blobs.keys(),
+        s(&[
+            "backup",
+            "statement/run-0001",
+            "statement/run-0003",
+            "year/2026/csv",
+            "year/2026/summary"
+        ])
+    );
+}
+
+#[test]
+fn a_new_pay_date_keeps_the_key_and_renames_the_file() {
+    let (a, blobs) = app();
+    block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    block_on(a.record(week("2026-01-10", 4000), Some("run-0001".into()))).unwrap();
+    assert_eq!(
+        blobs.get("statement/run-0001").unwrap().name,
+        "2026/Pay statements/2026-01-10 run-0001.html"
+    );
+    assert_eq!(blobs.keys().len(), 4);
+}
+
+#[test]
+fn a_failing_blob_store_never_fails_payroll() {
+    let (a, blobs) = app();
+    blobs.set_failing(true);
+    let run = block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    block_on(a.delete(&run.id)).unwrap();
+    // Only the backup from setting up, before the store started failing.
+    assert_eq!(blobs.keys(), s(&["backup"]));
+    blobs.set_failing(false);
+    block_on(a.record(week("2026-01-16", 4000), None)).unwrap();
+    assert_eq!(blobs.keys().len(), 4);
+}

@@ -390,6 +390,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanny_archive_files"
+version = "0.1.0"
+dependencies = [
+ "nanny_app",
+ "nanny_blob_memory",
+ "nanny_domain",
+ "nanny_render",
+ "nanny_store_memory",
+ "pollster",
+]
+
+[[package]]
+name = "nanny_blob_memory"
+version = "0.1.0"
+dependencies = [
+ "nanny_archive_files",
+]
+
+[[package]]
 name = "nanny_cli"
 version = "0.1.0"
 dependencies = [
@@ -436,6 +455,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanny_render"
+version = "0.1.0"
+dependencies = [
+ "maud",
+ "nanny_app",
+ "nanny_domain",
+]
+
+[[package]]
 name = "nanny_store_indexeddb"
 version = "0.1.0"
 dependencies = [
@@ -465,6 +493,7 @@ dependencies = [
  "maud",
  "nanny_app",
  "nanny_domain",
+ "nanny_render",
  "nanny_store_indexeddb",
  "wasm-bindgen",
  "wasm-bindgen-futures",

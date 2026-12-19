@@ -8,9 +8,12 @@ members = [
     # Hexagonal core.
     "crates/domain",
     "crates/app",
+    "crates/render",
     # Driven adapters.
     "crates/adapters/store-memory",
     "crates/adapters/store-indexeddb",
+    "crates/adapters/archive-files",
+    "crates/adapters/blob-memory",
     # Driving adapters.
     "crates/adapters/web",
     "crates/adapters/cli",
@@ -21,7 +24,10 @@ default-members = [
     "crates/server",
     "crates/domain",
     "crates/app",
+    "crates/render",
     "crates/adapters/store-memory",
+    "crates/adapters/archive-files",
+    "crates/adapters/blob-memory",
     "crates/adapters/cli",
 ]
 
@@ -37,6 +43,9 @@ nanny_domain = { path = "crates/domain" }
 nanny_app = { path = "crates/app" }
 nanny_store_memory = { path = "crates/adapters/store-memory" }
 nanny_store_indexeddb = { path = "crates/adapters/store-indexeddb" }
+nanny_render = { path = "crates/render" }
+nanny_archive_files = { path = "crates/adapters/archive-files" }
+nanny_blob_memory = { path = "crates/adapters/blob-memory" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 maud = "0.28"

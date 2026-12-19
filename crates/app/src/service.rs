@@ -2,11 +2,13 @@
 
 use crate::backup::{self, Backup};
 use crate::csv;
-use crate::ports::{Clock, IdGenerator, PayRunStore, SettingsStore, StoreError};
+use crate::ports::{
+    Archive, Clock, IdGenerator, NoArchive, PayRunStore, SettingsStore, StoreError,
+};
 use crate::profile::Profile;
 use nanny_domain::{
     DomainError, PayResult, PayRun, WeekInput, YearSummary, calculate, newest_first,
-    recompute_year, validate, year_to_date,
+    recompute_year, statement_ytd, validate, year_to_date, years_with_runs,
 };
 use std::fmt;
 
@@ -52,23 +54,47 @@ pub struct ImportReport {
     pub years_without_tables: Vec<i32>,
 }
 
-pub struct Payroll<R, S, C, G> {
+/// The use cases. `A` is the optional [`Archive`]; [`Payroll::new`] starts with none.
+pub struct Payroll<R, S, C, G, A = NoArchive> {
     runs: R,
     settings: S,
     clock: C,
     ids: G,
+    archive: A,
 }
 
-impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator> Payroll<R, S, C, G> {
+impl<R, S, C, G> Payroll<R, S, C, G, NoArchive> {
     pub fn new(runs: R, settings: S, clock: C, ids: G) -> Self {
         Payroll {
             runs,
             settings,
             clock,
             ids,
+            archive: NoArchive,
+        }
+    }
+}
+
+impl<R, S, C, G, A> Payroll<R, S, C, G, A> {
+    /// Keep a copy of every change in `archive`.
+    pub fn with_archive<B: Archive>(self, archive: B) -> Payroll<R, S, C, G, B> {
+        Payroll {
+            runs: self.runs,
+            settings: self.settings,
+            clock: self.clock,
+            ids: self.ids,
+            archive,
         }
     }
 
+    pub fn archive(&self) -> &A {
+        &self.archive
+    }
+}
+
+impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
+    Payroll<R, S, C, G, A>
+{
     pub fn today(&self) -> nanny_domain::Date {
         self.clock.today()
     }
@@ -77,8 +103,11 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator> Payroll<R, S, C
         Ok(self.settings.load().await?.unwrap_or_default())
     }
 
+    /// Names appear on every statement, so the whole archive is refreshed.
     pub async fn save_profile(&self, profile: &Profile) -> Result<()> {
-        Ok(self.settings.save(profile).await?)
+        self.settings.save(profile).await?;
+        self.archive_everything().await;
+        Ok(())
     }
 
     /// What a week would pay with the current settings, without saving. `editing` excludes that
@@ -103,6 +132,7 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator> Payroll<R, S, C
         let profile = self.profile().await?;
         validate(&input, &profile.pay)?;
         let mut all = self.runs.list().await?;
+        let mut years = Vec::new();
         let id = match id {
             Some(id) => {
                 let pos = all
@@ -114,6 +144,7 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator> Payroll<R, S, C
                 all[pos].settings = profile.pay.clone();
                 if old_year != all[pos].input.pay_date.year {
                     let _ = recompute_year(&mut all, old_year);
+                    years.push(old_year);
                 }
                 id
             }
@@ -135,6 +166,9 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator> Payroll<R, S, C
             .unwrap_or_default();
         recompute_year(&mut all, year)?;
         self.runs.put_many(&all).await?;
+        years.push(year);
+        self.archive_years(&all, &profile, &years).await;
+        self.archive_backup().await;
         Ok(all.into_iter().find(|r| r.id == id).expect("just stored"))
     }
 
@@ -150,6 +184,11 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator> Payroll<R, S, C
         if recompute_year(&mut all, year).is_ok() {
             self.runs.put_many(&all).await?;
         }
+        let _ = self.archive.remove_statement(id).await;
+        if let Ok(profile) = self.profile().await {
+            self.archive_years(&all, &profile, &[year]).await;
+        }
+        self.archive_backup().await;
         Ok(())
     }
 
@@ -190,8 +229,13 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator> Payroll<R, S, C
         let b = Backup::from_json(json).map_err(AppError::BadFile)?;
         let mut runs = b.runs;
         let report = recompute_all(&mut runs);
+        let before = self.runs.list().await?;
         self.settings.save(&b.profile).await?;
         self.runs.replace_all(&runs).await?;
+        for old in before.iter().filter(|o| !runs.iter().any(|r| r.id == o.id)) {
+            let _ = self.archive.remove_statement(&old.id).await;
+        }
+        self.archive_everything().await;
         Ok(report)
     }
 
@@ -216,10 +260,58 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator> Payroll<R, S, C
         }
         let report = recompute_all(&mut all);
         self.runs.put_many(&all).await?;
+        self.archive_everything().await;
         Ok(ImportReport {
             pay_runs: all.len(),
             ..report
         })
+    }
+
+    /// Write the whole archive again: the backup, every statement and every year. For
+    /// "sync now" and after an archive was connected. Only reading the store can fail this.
+    pub async fn sync_archive(&self) -> Result<()> {
+        let all = self.runs.list().await?;
+        let profile = self.profile().await?;
+        self.archive_years(&all, &profile, &years_with_runs(&all))
+            .await;
+        self.archive_backup().await;
+        Ok(())
+    }
+
+    async fn archive_everything(&self) {
+        let _ = self.sync_archive().await;
+    }
+
+    async fn archive_backup(&self) {
+        if let Ok(b) = self.export().await {
+            let _ = self.archive.save_backup(&b).await;
+        }
+    }
+
+    /// Every statement of each year, in pay-date order, then the year's summary and runs.
+    async fn archive_years(&self, all: &[PayRun], profile: &Profile, years: &[i32]) {
+        let mut years = years.to_vec();
+        years.sort_unstable();
+        years.dedup();
+        for y in years {
+            let mut runs: Vec<PayRun> = all
+                .iter()
+                .filter(|r| r.input.pay_date.year == y)
+                .cloned()
+                .collect();
+            newest_first(&mut runs);
+            runs.reverse();
+            for r in &runs {
+                let _ = self
+                    .archive
+                    .save_statement(r, profile, &statement_ytd(all, r))
+                    .await;
+            }
+            let _ = self
+                .archive
+                .save_year(&YearSummary::build(y, all), &runs)
+                .await;
+        }
     }
 }
 

@@ -127,3 +127,214 @@ fn backup_round_trip_and_csv_import() {
             .contains("newer")
     );
 }
+
+// --- Archive calls -------------------------------------------------------------------------
+
+use nanny_app::{Archive, ArchiveError, Backup};
+use nanny_domain::{PayRun, Totals, YearSummary};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+/// Records each call as a short line; fails every call when `fail` is set.
+#[derive(Clone, Default)]
+struct Recording {
+    calls: Rc<RefCell<Vec<String>>>,
+    fail: Rc<Cell<bool>>,
+}
+
+impl Recording {
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.calls.borrow_mut())
+    }
+
+    fn done(&self, call: String) -> Result<(), ArchiveError> {
+        self.calls.borrow_mut().push(call);
+        if self.fail.get() {
+            Err(ArchiveError("offline".into()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Archive for Recording {
+    async fn save_backup(&self, b: &Backup) -> Result<(), ArchiveError> {
+        self.done(format!("backup {} runs", b.runs.len()))
+    }
+
+    async fn save_statement(
+        &self,
+        run: &PayRun,
+        _: &Profile,
+        ytd: &Totals,
+    ) -> Result<(), ArchiveError> {
+        self.done(format!("statement {} ytd {}", run.id, ytd.pay_runs))
+    }
+
+    async fn remove_statement(&self, id: &str) -> Result<(), ArchiveError> {
+        self.done(format!("remove {id}"))
+    }
+
+    async fn save_year(&self, s: &YearSummary, runs: &[PayRun]) -> Result<(), ArchiveError> {
+        let ids: Vec<&str> = runs.iter().map(|r| r.id.as_str()).collect();
+        self.done(format!("year {} {}", s.year, ids.join(",")))
+    }
+}
+
+type Archived = Payroll<MemoryStore, MemoryStore, FixedClock, SequentialIds, Recording>;
+
+fn archived() -> (Archived, Recording) {
+    let rec = Recording::default();
+    (app().with_archive(rec.clone()), rec)
+}
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+#[test]
+fn settings_save_refreshes_the_whole_archive() {
+    let (a, rec) = archived();
+    block_on(a.save_profile(&profile())).unwrap();
+    assert_eq!(rec.take(), s(&["backup 0 runs"]));
+    block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    rec.take();
+    block_on(a.save_profile(&profile())).unwrap();
+    assert_eq!(
+        rec.take(),
+        s(&[
+            "statement run-0001 ytd 1",
+            "year 2026 run-0001",
+            "backup 1 runs"
+        ])
+    );
+}
+
+#[test]
+fn record_edit_and_delete_archive_the_year() {
+    let (a, rec) = archived();
+    block_on(a.save_profile(&profile())).unwrap();
+    rec.take();
+
+    // Record: every statement of the year in pay-date order, the year, then the backup.
+    block_on(a.record(week("2026-01-16", 4000), None)).unwrap();
+    assert_eq!(
+        rec.take(),
+        s(&[
+            "statement run-0001 ytd 1",
+            "year 2026 run-0001",
+            "backup 1 runs"
+        ])
+    );
+    block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    assert_eq!(
+        rec.take(),
+        s(&[
+            "statement run-0002 ytd 1",
+            "statement run-0001 ytd 2",
+            "year 2026 run-0002,run-0001",
+            "backup 2 runs"
+        ])
+    );
+
+    // Edit within the year.
+    block_on(a.record(week("2026-01-16", 3000), Some("run-0001".into()))).unwrap();
+    assert_eq!(
+        rec.take(),
+        s(&[
+            "statement run-0002 ytd 1",
+            "statement run-0001 ytd 2",
+            "year 2026 run-0002,run-0001",
+            "backup 2 runs"
+        ])
+    );
+
+    // Delete: the statement goes, the rest of its year is written again.
+    block_on(a.delete("run-0002")).unwrap();
+    assert_eq!(
+        rec.take(),
+        s(&[
+            "remove run-0002",
+            "statement run-0001 ytd 1",
+            "year 2026 run-0001",
+            "backup 1 runs"
+        ])
+    );
+}
+
+#[test]
+fn imports_archive_everything_and_drop_stale_statements() {
+    let (a, rec) = archived();
+    block_on(a.save_profile(&profile())).unwrap();
+    block_on(a.record(week("2026-02-06", 4000), None)).unwrap();
+    rec.take();
+
+    block_on(a.import_csv("pay_date,hours\n2026-01-09,40\n")).unwrap();
+    assert_eq!(
+        rec.take(),
+        s(&[
+            "statement run-0002 ytd 1",
+            "statement run-0001 ytd 2",
+            "year 2026 run-0002,run-0001",
+            "backup 2 runs"
+        ])
+    );
+
+    // A backup holding only one other run replaces both: their statements are removed.
+    let other = {
+        let (b, _) = archived();
+        block_on(b.save_profile(&profile())).unwrap();
+        block_on(b.import_csv("pay_date,hours\n2026-03-06,40\n")).unwrap();
+        block_on(b.sync_archive()).unwrap();
+        // Ids restart in the other app; rename so the stale check is meaningful.
+        block_on(b.export())
+            .unwrap()
+            .to_json()
+            .replace("run-0001", "run-0099")
+    };
+    block_on(a.import_backup(&other)).unwrap();
+    assert_eq!(
+        rec.take(),
+        s(&[
+            "remove run-0001",
+            "remove run-0002",
+            "statement run-0099 ytd 1",
+            "year 2026 run-0099",
+            "backup 1 runs"
+        ])
+    );
+}
+
+#[test]
+fn sync_archive_writes_every_year() {
+    let (a, rec) = archived();
+    block_on(a.save_profile(&profile())).unwrap();
+    block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    rec.take();
+    block_on(a.sync_archive()).unwrap();
+    assert_eq!(
+        rec.take(),
+        s(&[
+            "statement run-0001 ytd 1",
+            "year 2026 run-0001",
+            "backup 1 runs"
+        ])
+    );
+}
+
+#[test]
+fn a_failing_archive_never_fails_payroll() {
+    let (a, rec) = archived();
+    rec.fail.set(true);
+    block_on(a.save_profile(&profile())).unwrap();
+    let r = block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    block_on(a.record(week("2026-01-09", 3000), Some(r.id.clone()))).unwrap();
+    block_on(a.import_csv("pay_date,hours\n2026-01-16,40\n")).unwrap();
+    let json = block_on(a.export()).unwrap().to_json();
+    block_on(a.import_backup(&json)).unwrap();
+    block_on(a.delete(&r.id)).unwrap();
+    block_on(a.sync_archive()).unwrap();
+    assert_eq!(block_on(a.history()).unwrap().len(), 1);
+    // It was still asked every time.
+    assert!(!rec.take().is_empty());
+}
