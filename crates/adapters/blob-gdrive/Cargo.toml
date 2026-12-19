@@ -1,0 +1,17 @@
+[package]
+name = "nanny_blob_gdrive"
+description = "BlobStore on Google Drive v3 (drive.file scope): one write queue, a pending set, content hashes, folder recovery and retries, behind small HttpClient, StateStore and Sleep ports."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nanny_archive_files = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.11"
+percent-encoding = "2"
+
+[dev-dependencies]
+pollster = "0.4"
