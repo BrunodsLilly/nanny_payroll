@@ -3,8 +3,10 @@
 use nanny_app::{Payroll, Profile, csv};
 use nanny_archive_files::FilesArchive;
 use nanny_blob_memory::{MemoryBlobs, Write};
+use nanny_document::DocumentRenderer;
 use nanny_domain::{Cents, Date, Hours, PaySettings, WeekInput};
 use nanny_render::HtmlRenderer;
+use nanny_render_pdf::PdfRenderer;
 use nanny_store_memory::{FixedClock, MemoryStore, SequentialIds};
 use pollster::block_on;
 
@@ -13,7 +15,7 @@ type App = Payroll<
     MemoryStore,
     FixedClock,
     SequentialIds,
-    FilesArchive<MemoryBlobs, HtmlRenderer>,
+    FilesArchive<MemoryBlobs, HtmlRenderer, PdfRenderer>,
 >;
 
 fn app() -> (App, MemoryBlobs) {
@@ -25,7 +27,11 @@ fn app() -> (App, MemoryBlobs) {
         FixedClock(Date::new(2026, 12, 18).unwrap()),
         SequentialIds::default(),
     )
-    .with_archive(FilesArchive::new(blobs.clone(), HtmlRenderer));
+    .with_archive(FilesArchive::new(
+        blobs.clone(),
+        HtmlRenderer,
+        PdfRenderer::new(),
+    ));
     block_on(a.save_profile(&Profile {
         employee_name: "Test Employee".into(),
         employer_name: "Test Household".into(),
@@ -52,7 +58,7 @@ fn s(v: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn recording_a_run_writes_the_four_files() {
+fn recording_a_run_writes_the_six_files() {
     let (a, blobs) = app();
     let run = block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
     assert_eq!(
@@ -60,9 +66,11 @@ fn recording_a_run_writes_the_four_files() {
         (
             s(&[
                 "backup",
+                "statement-pdf/run-0001",
                 "statement/run-0001",
                 "year/2026/csv",
-                "year/2026/summary"
+                "year/2026/summary",
+                "year/2026/summary-pdf"
             ]),
             vec![]
         )
@@ -81,6 +89,40 @@ fn recording_a_run_writes_the_four_files() {
     for bad in ["<script", "<button", "<link", "src=", "href=", "http"] {
         assert!(!html.contains(bad), "statement contains {bad}");
     }
+
+    let pdf = blobs.get("statement-pdf/run-0001").unwrap();
+    assert_eq!(
+        (pdf.name.as_str(), pdf.mime.as_str()),
+        (
+            "2026/Pay statements/2026-01-09 run-0001.pdf",
+            "application/pdf"
+        )
+    );
+    assert!(pdf.bytes.starts_with(b"%PDF-"));
+    assert_eq!(
+        pdf.bytes,
+        PdfRenderer::new()
+            .render(&nanny_document::statement(
+                &block_on(a.statement(&run.id)).unwrap()
+            ))
+            .bytes,
+        "the statement PDF is the PDF renderer's"
+    );
+
+    let year_pdf = blobs.get("year/2026/summary-pdf").unwrap();
+    assert_eq!(
+        (year_pdf.name.as_str(), year_pdf.mime.as_str()),
+        ("2026/Year summary 2026.pdf", "application/pdf")
+    );
+    assert_eq!(
+        year_pdf.bytes,
+        PdfRenderer::new()
+            .render(&nanny_document::year(
+                &block_on(a.year_report(2026)).unwrap()
+            ))
+            .bytes,
+        "the year summary PDF is the PDF renderer's"
+    );
 
     let year = blobs.get("year/2026/summary").unwrap();
     assert_eq!(year.name, "2026/Year summary 2026.html");
@@ -136,8 +178,8 @@ fn an_edit_rewrites_only_the_statements_that_moved() {
         .collect();
     assert_eq!(
         written.len(),
-        8 + 3,
-        "every statement offered, then year, csv, backup"
+        8 * 2 + 4,
+        "every statement offered (HTML and PDF), then year (HTML and PDF), csv, backup"
     );
     let changed: Vec<String> = log
         .into_iter()
@@ -150,10 +192,15 @@ fn an_edit_rewrites_only_the_statements_that_moved() {
         changed,
         s(&[
             "statement/run-0005",
+            "statement-pdf/run-0005",
             "statement/run-0006",
+            "statement-pdf/run-0006",
             "statement/run-0007",
+            "statement-pdf/run-0007",
             "statement/run-0008",
+            "statement-pdf/run-0008",
             "year/2026/summary",
+            "year/2026/summary-pdf",
             "year/2026/csv",
             "backup"
         ])
@@ -161,7 +208,7 @@ fn an_edit_rewrites_only_the_statements_that_moved() {
 }
 
 #[test]
-fn deleting_a_run_removes_its_statement() {
+fn deleting_a_run_removes_its_statement_and_its_pdf() {
     let (a, blobs) = app();
     for d in ["2026-01-09", "2026-01-16", "2026-01-23"] {
         block_on(a.record(week(d, 4000), None)).unwrap();
@@ -173,22 +220,28 @@ fn deleting_a_run_removes_its_statement() {
         (
             s(&[
                 "backup",
+                "statement-pdf/run-0003",
                 "statement/run-0003",
                 "year/2026/csv",
-                "year/2026/summary"
+                "year/2026/summary",
+                "year/2026/summary-pdf"
             ]),
-            s(&["statement/run-0002"])
+            s(&["statement-pdf/run-0002", "statement/run-0002"])
         )
     );
     assert!(blobs.get("statement/run-0002").is_none());
+    assert!(blobs.get("statement-pdf/run-0002").is_none());
     assert_eq!(
         blobs.keys(),
         s(&[
             "backup",
+            "statement-pdf/run-0001",
+            "statement-pdf/run-0003",
             "statement/run-0001",
             "statement/run-0003",
             "year/2026/csv",
-            "year/2026/summary"
+            "year/2026/summary",
+            "year/2026/summary-pdf"
         ])
     );
 }
@@ -202,7 +255,11 @@ fn a_new_pay_date_keeps_the_key_and_renames_the_file() {
         blobs.get("statement/run-0001").unwrap().name,
         "2026/Pay statements/2026-01-10 run-0001.html"
     );
-    assert_eq!(blobs.keys().len(), 4);
+    assert_eq!(
+        blobs.get("statement-pdf/run-0001").unwrap().name,
+        "2026/Pay statements/2026-01-10 run-0001.pdf"
+    );
+    assert_eq!(blobs.keys().len(), 6);
 }
 
 #[test]
@@ -215,7 +272,7 @@ fn a_failing_blob_store_never_fails_payroll() {
     assert_eq!(blobs.keys(), s(&["backup"]));
     blobs.set_failing(false);
     block_on(a.record(week("2026-01-16", 4000), None)).unwrap();
-    assert_eq!(blobs.keys().len(), 4);
+    assert_eq!(blobs.keys().len(), 6);
 }
 
 /// The self-contained statement and year files are byte for byte what `de38fe2` wrote, so the

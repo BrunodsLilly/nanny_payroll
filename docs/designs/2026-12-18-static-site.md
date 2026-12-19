@@ -23,6 +23,9 @@ app will reuse the same skeleton.
 2. Pages: settings, new pay run with live preview, history, pay statement (printable,
    California itemized statement fields), year summary by quarter (W-2 and EDD figures),
    backup (export to a JSON file, import from one).
+   (Dec 19 note: PDF downloads were added later, from a format-neutral document model: each
+   statement, the year summary and a year of statements as PDF, made in the browser with no
+   network call. See `docs/designs/2026-12-19-pdf-downloads.md`.)
 3. `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` pass; a headless-browser test
    records a pay run, reloads, and finds it still there.
 4. A GitHub Actions workflow builds the wasm site and deploys it to GitHub Pages.

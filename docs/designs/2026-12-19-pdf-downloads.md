@@ -48,6 +48,27 @@ Layers, inside out:
 5. **Web:** Downloads page, button, bytes download.
 6. **Tests, CI, docs** (below).
 
+## Spike results (Dec 19)
+
+Measured on `site/pkg/nanny_web_bg.wasm` (raw bytes, `./scripts/build-site.sh`, release profile `opt-level = "s"`, LTO, no `wasm-opt`). Baseline after steps 1 to 3: 1,010,377 bytes. Budget: at most 981,519 + 600,000 = 1,581,519 bytes.
+
+| | krilla | pdf-writer (chosen) | printpdf |
+|---|---|---|---|
+| Version | 0.8.2 | 0.16.0, with skrifa 0.44.0 (character map, advance widths, metrics) and miniz_oxide 0.9.1 (deflate, fixed level 6) | not tried |
+| Features | `default-features = false` (no `raster-images`, no `simple-text`/rustybuzz); glyphs mapped by the renderer through skrifa 0.42 | defaults; skrifa `std` only; miniz_oxide `with-alloc` only | |
+| Native build and tests | yes; the 8 renderer tests passed (text extracted through krilla's ToUnicode maps) | yes; the same 8 tests pass | |
+| `wasm32-unknown-unknown` | builds | builds; `cargo check -p nanny_render_pdf --target wasm32-unknown-unknown` passes | |
+| Deterministic | yes (its file id is a hash of the content) | yes: byte-identical across renders and across renderer instances; no file id, no dates | |
+| Every listed character renders and extracts; missing glyph is `?` | yes | yes | |
+| `nanny_web_bg.wasm` | 3,394,242 bytes: +2,383,865 over the baseline, **over budget by 1,812,723** | **1,263,077 bytes: +252,700 over the baseline, +281,558 over 981,519; 318,442 under the budget** | |
+| Licences | MIT or Apache-2.0 | pdf-writer and skrifa MIT or Apache-2.0; miniz_oxide MIT, Zlib or Apache-2.0; font OFL 1.1 | |
+
+Why krilla failed: twiggy shows its reachable code, not data, is the weight: skrifa's outline, TrueType hinting, autohinting and CFF paths, `subsetter` with `write-fonts` (variable-font instancing), and krilla's own serializer and tagging. They hang off krilla's general font handling (Type 3, colour glyphs, variable fonts), so LTO cannot drop them even though this app only draws plain TrueType text.
+
+How pdf-writer works here: each font is a Type 0 font (Identity-H) over the committed TrueType subset as `FontFile2`, with CIDs equal to glyph ids, a `W` array for all 340 glyphs and a ToUnicode CMap from the font's character map (the lowest character when several share a glyph). The whole 21 KB subset is embedded, deflated, in each file; no subsetting at run time. Content streams are deflated at level 6. The 1,263,077 bytes include the fonts (42,728 bytes raw), the Downloads page and the web wiring; `site-drive` is 1,263,126 bytes. Sample sizes with synthetic data: one statement 36,059 bytes, the year summary 36,974 bytes, 52 statements in one file 112,011 bytes.
+
+Font: Noto Sans v2.015 (release `NotoSans-v2.015` of notofonts/latin-greek-cyrillic, https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip), unhinted TTF, subset with fonttools 4.61.1 `pyftsubset` (command, coverage and hashes in `crates/adapters/render-pdf/fonts/README.md`): 21,392 bytes regular, 21,336 bold, 340 glyphs each.
+
 ## Done when
 
 1. `nanny_app` has `Statement`, `YearReport`, `statement(id)` and `year_report(year)`, and the `Archive` port takes them; `crates/app/tests/use_cases.rs` covers both use cases (including `NotFound` and an empty year) and still asserts the archive calls each use case makes.

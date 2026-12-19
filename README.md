@@ -25,8 +25,10 @@ Not tax, legal or payroll advice.
 | `nanny_app` | `crates/app` | Use cases (`Payroll`: preview, record, edit, delete, history, year summary, backup export/import, CSV import) and the ports. |
 | `nanny_store_memory` | `crates/adapters/store-memory` | In-memory store, fixed clock, sequential ids (tests). |
 | `nanny_store_indexeddb` | `crates/adapters/store-indexeddb` | IndexedDB store (browser). |
-| `nanny_render` | `crates/render` | Statement and year HTML (in the app and as self-contained files), and the CSV writer. |
-| `nanny_archive_files` | `crates/adapters/archive-files` | The `Archive` port as files (backup, statements, year summaries, CSV) over a `BlobStore` port. |
+| `nanny_document` | `crates/document` | Format-neutral documents (pay statement, year summary, a year of statements) built from the app's read models, and the `DocumentRenderer` port. Knows no HTML or PDF. |
+| `nanny_render` | `crates/render` | Documents as HTML (in the app and as self-contained files, a `DocumentRenderer`), and the CSV writer. |
+| `nanny_render_pdf` | `crates/adapters/render-pdf` | Documents as PDF (a `DocumentRenderer`): `pdf-writer`, an embedded Noto Sans subset, pure Rust, deterministic. |
+| `nanny_archive_files` | `crates/adapters/archive-files` | The `Archive` port as files (backup, statements and year summaries as HTML and PDF, CSV) over a `BlobStore` port. |
 | `nanny_blob_memory` | `crates/adapters/blob-memory` | In-memory `BlobStore` (tests). |
 | `nanny_blob_gdrive` | `crates/adapters/blob-gdrive` | `BlobStore` on Google Drive v3 (`drive.file` scope), plain Rust behind HTTP, state and timer ports. |
 | `nanny_web` | `crates/adapters/web` | The static site: hash routes, Maud views, delegated events. |
@@ -45,8 +47,9 @@ python3 -m http.server -d site 8000     # http://localhost:8000
 ```
 
 Pages: Pay (live preview, then save), History, a printable California pay statement per week
-(with paid sick leave accrued, used and available), Year (quarters, EDD and IRS totals, W-2
-boxes), Settings, Backup (download a JSON backup, restore one, import past weeks from CSV).
+(with paid sick leave accrued, used and available, and a "Download PDF" button), Year (quarters,
+EDD and IRS totals, W-2 boxes), Downloads (PDFs and CSV per year), Settings, Backup (download a
+JSON backup, restore one, import past weeks from CSV).
 
 Data safety: browsers can clear site data (Safari after 7 days unused unless the site is added to
 the home screen). Download a backup after each payday. The page asks the browser for persistent
@@ -57,6 +60,26 @@ custom subdomain would isolate the data further.
 
 Deploys to GitHub Pages from `master` via `.github/workflows/site.yml` once Settings > Pages >
 Source is set to GitHub Actions.
+
+## PDF downloads
+
+Real PDF files, made in the browser by the same WebAssembly module, with no server and no network
+call (downloads are blob URLs made in the page; the Content-Security-Policy and the service worker
+are unchanged):
+
+- the statement page's "Download PDF": `Pay statement <pay date> <run id>.pdf`;
+- the Downloads page, for each year with pay weeks: "Year summary (PDF)" (`Year summary <year>.pdf`),
+  "All pay statements (PDF, one file)" (`Pay statements <year>.pdf`, one statement per page) and
+  "Pay runs (CSV)" (`Pay runs <year>.csv`).
+
+Every format renders from one format-neutral document (`nanny_document`), so a PDF shows the same
+figures and wording as the page. The PDF renderer (`nanny_render_pdf`) writes US Letter pages with
+an embedded subset of Noto Sans (SIL Open Font License 1.1; source, coverage and the subsetting
+command in `crates/adapters/render-pdf/fonts/README.md`). Text can be searched and copied (each
+font has a ToUnicode map); a character outside the font prints as `?`. Output is deterministic:
+the PDF's metadata is its title ("Pay statement 2026-01-09", "2026 summary", "Pay statements
+2026"), never a name, with no author, dates or random id. It adds about 250 KB to the site's
+WebAssembly. Design and spike results: `docs/designs/2026-12-19-pdf-downloads.md`.
 
 ## Google Drive copy (optional)
 
@@ -69,8 +92,9 @@ When it is on, these files, and nothing else, go to a folder "Nanny payroll" in 
 Google Drive, and are kept current after each change:
 
 - `nanny-payroll-backup.json`: the backup file (the same format as Backup > Download);
-- `<year>/Pay statements/<pay date> <run id>.html`: each pay statement, self-contained HTML;
-- `<year>/Year summary <year>.html`: the year by quarter (W-2 and EDD figures);
+- `<year>/Pay statements/<pay date> <run id>.html` and `.pdf`: each pay statement, as
+  self-contained HTML and as PDF;
+- `<year>/Year summary <year>.html` and `.pdf`: the year by quarter (W-2 and EDD figures);
 - `<year>/Pay runs <year>.csv`: one row per week.
 
 What does not leave the device: anything else. The page talks only to `www.googleapis.com` (the
@@ -113,16 +137,18 @@ calculator's formula on 50,000 random weeks (to the cent).
 ## Checks
 
 ```bash
-cargo fmt --check -p nanny_domain -p nanny_app -p nanny_render -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli -p nanny_store_indexeddb -p nanny_web
-cargo clippy -p nanny_domain -p nanny_app -p nanny_render -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli --all-targets -- -D warnings
-cargo clippy -p nanny_web -p nanny_store_indexeddb --target wasm32-unknown-unknown -- -D warnings
+cargo fmt --check -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_render_pdf -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli -p nanny_store_indexeddb -p nanny_web
+cargo clippy -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_render_pdf -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli --all-targets -- -D warnings
+cargo clippy -p nanny_web -p nanny_store_indexeddb -p nanny_document -p nanny_render_pdf --target wasm32-unknown-unknown -- -D warnings
 cargo test
 cargo test -p nanny_web --lib
 node scripts/parity/check.mjs
 ./scripts/build-site.sh
+OUT=site-off NANNY_GDRIVE_CLIENT_ID= ./scripts/build-site.sh
 OUT=site-drive NANNY_GDRIVE_CLIENT_ID=test-client-id.apps.googleusercontent.com ./scripts/build-site.sh
-cd e2e && npm install && npx playwright install chromium
-node site.test.mjs      # Drive off: no request leaves the site
+cd e2e && npm install && npx playwright install chromium   # Node 22.13 or later (pdfjs-dist)
+SITE=site-off node site.test.mjs   # Drive off: downloads (PDF text read back), no request leaves the site
+node site.test.mjs
 node drive.test.mjs     # Drive on, against stubbed Google hosts (no real Google calls)
 ```
 

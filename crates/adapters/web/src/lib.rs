@@ -2,8 +2,10 @@
 //! `#app`; one delegated listener per event type turns form submits and clicks into use-case
 //! calls. Storage is the IndexedDB adapter; the clock and ids come from the browser. The
 //! archive is the optional Google Drive copy (see [`drive`]), off unless a client id is built
-//! in and the owner connects.
+//! in and the owner connects. PDFs (for downloads and the Drive copy) come from
+//! `nanny_render_pdf`, inside this same WebAssembly module.
 
+mod downloads;
 mod drive;
 mod forms;
 mod platform;
@@ -15,6 +17,7 @@ use nanny_app::{AppError, Payroll};
 use nanny_archive_files::FilesArchive;
 use nanny_domain::{WeekInput, years_with_runs};
 use nanny_render::HtmlRenderer;
+use nanny_render_pdf::PdfRenderer;
 use nanny_store_indexeddb::IndexedDbStore;
 use platform::{BrowserClock, BrowserIds, by_id, confirm, document, go, hash, set_html};
 use std::cell::RefCell;
@@ -29,7 +32,7 @@ type App = Payroll<
     IndexedDbStore,
     BrowserClock,
     BrowserIds,
-    FilesArchive<DriveBlobs, HtmlRenderer>,
+    FilesArchive<DriveBlobs, HtmlRenderer, PdfRenderer>,
 >;
 
 thread_local! {
@@ -51,7 +54,11 @@ pub fn start() {
                     Some(id) => Some(Drive::open(id, store.clone()).await),
                     None => None,
                 };
-                let archive = FilesArchive::new(DriveBlobs(drive.clone()), HtmlRenderer);
+                let archive = FilesArchive::new(
+                    DriveBlobs(drive.clone()),
+                    HtmlRenderer,
+                    downloads::pdf_renderer(),
+                );
                 let app = Payroll::new(store.clone(), store, BrowserClock, BrowserIds)
                     .with_archive(archive);
                 APP.with(|a| *a.borrow_mut() = Some(Rc::new(app)));
@@ -122,7 +129,20 @@ fn listen() {
         };
         let action = el.get_attribute("data-action").unwrap_or_default();
         let id = el.get_attribute("data-id").unwrap_or_default();
+        let year = el
+            .get_attribute("data-year")
+            .and_then(|y| y.parse::<i32>().ok());
         spawn_local(async move {
+            let done = match (action.as_str(), year) {
+                ("download-pdf", _) => downloads::statement(&id).await,
+                ("download-year-pdf", Some(y)) => downloads::year(y).await,
+                ("download-statements-pdf", Some(y)) => downloads::statements(y).await,
+                ("download-csv", Some(y)) => downloads::csv(y).await,
+                _ => Ok(()),
+            };
+            if let Err(e) = done {
+                return flash_error(&e.to_string());
+            }
             match action.as_str() {
                 "print" => {
                     let _ = platform::window().print();
@@ -228,6 +248,10 @@ async fn route() {
             .await
             .map(|r| views::backup(app().today(), r.len())),
         ["about"] => Ok(views::about(drive::client_id().is_some())),
+        ["downloads"] => app()
+            .history()
+            .await
+            .map(|r| views::downloads(&years_with_runs(&r))),
         ["run", id] => statement(id).await,
         ["edit", id] => edit(id).await,
         ["year"] => year(app().today().year).await,

@@ -1,0 +1,275 @@
+//! The PDF renderer on synthetic payroll: bytes, determinism, extractable text, page counts,
+//! metadata and the missing-glyph rule. Text is read back with `lopdf` through the fonts'
+//! ToUnicode maps; every check fails loudly on empty text.
+
+use lopdf::{Object, ObjectId};
+use nanny_app::{Profile, Statement};
+use nanny_document::test_support::{self, YEAR};
+use nanny_document::{Block, Document, DocumentRenderer, Kind, Styles, Text, hrs};
+use nanny_domain::{Hours, PaySettings, WeekInput};
+use nanny_render_pdf::PdfRenderer;
+
+fn pdf(doc: &Document) -> Vec<u8> {
+    let r = PdfRenderer::new().render(doc);
+    assert_eq!((r.mime, r.extension), ("application/pdf", "pdf"));
+    r.bytes
+}
+
+fn load(bytes: &[u8]) -> lopdf::Document {
+    lopdf::Document::load_mem(bytes).expect("lopdf reads the PDF")
+}
+
+/// The text of every page, whitespace collapsed to single spaces. Panics on no text.
+fn text(bytes: &[u8]) -> String {
+    let d = load(bytes);
+    let pages: Vec<u32> = d.get_pages().keys().copied().collect();
+    let raw = d.extract_text(&pages).expect("lopdf extracts the text");
+    let t = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        t.chars().filter(|c| c.is_ascii_alphanumeric()).count() > 20,
+        "no text extracted: {raw:?}"
+    );
+    t
+}
+
+fn has(t: &str, needle: &str) {
+    assert!(
+        t.contains(needle),
+        "{needle:?} missing from extracted text:\n{t}"
+    );
+}
+
+fn pages(bytes: &[u8]) -> usize {
+    load(bytes).get_pages().len()
+}
+
+/// Week 16 of the synthetic year (overtime, sick hours), with a note, and 15 weeks before it.
+fn one_statement() -> Statement {
+    let rep = test_support::year(16);
+    let mut st = rep.statements[15].clone();
+    assert!(st.run.result.overtime_hours.0 > 0 && st.run.result.sick_hours.0 > 0);
+    st.run.input.note = "Synthetic note & <test>".into();
+    st
+}
+
+#[test]
+fn a_statement_is_a_pdf_with_its_figures_as_text() {
+    let st = one_statement();
+    let bytes = pdf(&nanny_document::statement(&st));
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert_eq!(pages(&bytes), 1);
+    let t = text(&bytes);
+    let r = &st.run.result;
+    has(&t, "Pay statement");
+    has(&t, "Test Household");
+    has(&t, "Test Employee");
+    has(&t, &format!("Pay date {}", st.run.input.pay_date));
+    has(&t, &format!("Gross pay {}", r.gross));
+    has(&t, &format!("Social Security −{} 6.2%", r.social_security));
+    has(&t, &format!("Medicare −{} 1.45%", r.medicare));
+    has(&t, &format!("California SDI −{}", r.sdi));
+    assert!(r.federal_income_tax.0 > 0 && r.california_income_tax.0 > 0);
+    has(&t, &format!("Federal income tax −{}", r.federal_income_tax));
+    has(
+        &t,
+        &format!("California income tax −{}", r.california_income_tax),
+    );
+    has(&t, &format!("Net pay {}", r.net));
+    has(&t, &format!("Year to date ({YEAR}, through this pay date)"));
+    has(&t, &format!("Gross pay {}", st.ytd.gross));
+    has(&t, &format!("Withheld {}", st.ytd.withheld));
+    has(&t, &format!("Net pay {}", st.ytd.net));
+    has(&t, "Paid sick leave");
+    has(
+        &t,
+        &format!(
+            "Accrued this week: {}. This year: {} accrued, {} used, {} hours available",
+            hrs(r.sick_hours_accrued),
+            hrs(st.ytd.sick_hours_accrued),
+            hrs(st.ytd.sick_hours_used),
+            Hours(st.ytd.sick_balance().max(0) as u32)
+        ),
+    );
+    has(&t, "Note: Synthetic note & <test>");
+    // Slots render nothing.
+    for absent in ["Print", "Edit", "Delete"] {
+        assert!(!t.contains(absent), "{absent} in the PDF");
+    }
+}
+
+#[test]
+fn rendering_is_deterministic() {
+    let rep = test_support::year(10);
+    for doc in [
+        nanny_document::statement(&rep.statements[3]),
+        nanny_document::year(&rep),
+        nanny_document::statements(&rep),
+    ] {
+        let a = pdf(&doc);
+        let b = PdfRenderer::new().pdf(&doc);
+        assert_eq!(a, b, "{}", doc.title);
+    }
+}
+
+#[test]
+fn a_year_of_statements_is_one_pdf_with_a_page_each() {
+    let rep = test_support::year(52);
+    assert_eq!(rep.statements.len(), 52);
+    let bytes = pdf(&nanny_document::statements(&rep));
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert_eq!(pages(&bytes), 52);
+    let t = text(&bytes);
+    assert_eq!(t.matches("Pay statement Employer").count(), 52);
+    for st in [&rep.statements[0], &rep.statements[51]] {
+        has(&t, &format!("Pay date {}", st.run.input.pay_date));
+        has(&t, &format!("Net pay {}", st.run.result.net));
+    }
+    has(&t, "Page 52 of 52");
+}
+
+#[test]
+fn the_year_summary_has_the_quarters_and_every_w2_box() {
+    let rep = test_support::year(52);
+    let bytes = pdf(&nanny_document::year(&rep));
+    assert!(bytes.starts_with(b"%PDF-"));
+    let t = text(&bytes);
+    let sum = &rep.summary;
+    has(&t, &format!("{YEAR} summary"));
+    has(&t, "Q1 Q2 Q3 Q4 Year");
+    let q = &sum.quarters;
+    has(
+        &t,
+        &format!(
+            "Gross wages {} {} {} {} {}",
+            q[0].gross, q[1].gross, q[2].gross, q[3].gross, sum.year_total.gross
+        ),
+    );
+    has(&t, &format!("Owed to the IRS {}", q[0].irs_total()));
+    has(&t, "W-2 figures");
+    let w2 = sum.w2();
+    for (label, c) in [
+        ("Box 1 Wages", w2.box1_wages),
+        (
+            "Box 2 Federal income tax withheld",
+            w2.box2_federal_income_tax,
+        ),
+        ("Box 3 Social Security wages", w2.box3_social_security_wages),
+        (
+            "Box 4 Social Security tax withheld",
+            w2.box4_social_security_tax,
+        ),
+        ("Box 5 Medicare wages", w2.box5_medicare_wages),
+        ("Box 6 Medicare tax withheld", w2.box6_medicare_tax),
+        ("Box 14 CA SDI", w2.box14_ca_sdi),
+        ("Box 16 State wages", w2.box16_state_wages),
+        ("Box 17 State income tax", w2.box17_state_income_tax),
+    ] {
+        has(&t, &format!("{label} {c}"));
+    }
+}
+
+#[test]
+fn a_missing_glyph_shows_as_a_question_mark() {
+    let doc = Document {
+        title: "Glyph test".into(),
+        kind: Kind::Statement,
+        blocks: vec![Block::Paragraph {
+            text: Text::plain("Snowman \u{2603} and kanji \u{6f22} end"),
+            styles: Styles::PLAIN,
+        }],
+    };
+    let t = text(&pdf(&doc));
+    has(&t, "Snowman ? and kanji ? end");
+    assert!(!t.contains('\u{2603}') && !t.contains('\u{6f22}'));
+}
+
+#[test]
+fn every_character_the_app_prints_renders_and_extracts() {
+    let all =
+        "ABCXYZ abcxyz 0123456789 $1,234.56 −$5.00 – — × ÷ • … ‘quoted’ “quoted” é ñ ü Å ß ł Œ";
+    let doc = Document {
+        title: "Characters".into(),
+        kind: Kind::Statement,
+        blocks: vec![Block::Paragraph {
+            text: Text::plain(all),
+            styles: Styles::PLAIN,
+        }],
+    };
+    let t = text(&pdf(&doc));
+    has(&t, all);
+}
+
+fn info(d: &lopdf::Document) -> &lopdf::Dictionary {
+    let id: ObjectId = d
+        .trailer
+        .get(b"Info")
+        .and_then(Object::as_reference)
+        .expect("an Info dictionary");
+    d.get_dictionary(id).expect("Info is a dictionary")
+}
+
+#[test]
+fn metadata_is_the_title_only_and_fonts_have_tounicode() {
+    let st = one_statement();
+    let doc = nanny_document::statement(&st);
+    let bytes = pdf(&doc);
+    let d = load(&bytes);
+    let info = info(&d);
+    let title = info.get(b"Title").expect("a title");
+    let title = lopdf::decode_text_string(title).expect("a text string");
+    assert_eq!(title, doc.title);
+    for key in [&b"Author"[..], b"CreationDate", b"ModDate", b"Creator"] {
+        assert!(
+            info.get(key).is_err(),
+            "Info has {}",
+            String::from_utf8_lossy(key)
+        );
+    }
+    // No names anywhere in the file's readable parts (the XMP metadata is plain text).
+    let raw = String::from_utf8_lossy(&bytes);
+    for name in [
+        "Test Employee",
+        "Test Household",
+        "CreateDate",
+        "ModifyDate",
+        "dc:creator",
+    ] {
+        assert!(!raw.contains(name), "{name} in the raw PDF");
+    }
+    let mut fonts = 0;
+    for obj in d.objects.values() {
+        if let Ok(dict) = obj.as_dict()
+            && dict.get(b"Type").and_then(Object::as_name).ok() == Some(&b"Font"[..])
+            && dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(&b"Type0"[..])
+        {
+            fonts += 1;
+            assert!(dict.has(b"ToUnicode"), "a Type0 font without ToUnicode");
+        }
+    }
+    assert_eq!(fonts, 2, "regular and bold, each with ToUnicode");
+}
+
+#[test]
+fn empty_names_and_withholding_off_render() {
+    let profile = Profile {
+        employee_name: String::new(),
+        employer_name: String::new(),
+        pay: PaySettings {
+            withhold_federal: false,
+            withhold_california: false,
+            ..test_support::profile().pay
+        },
+    };
+    let st = test_support::statement(
+        &profile,
+        WeekInput {
+            pay_date: test_support::friday(0),
+            hours: Hours(4000),
+            ..WeekInput::default()
+        },
+    );
+    let t = text(&pdf(&nanny_document::statement(&st)));
+    has(&t, "Employer (set in Settings) Employee (set in Settings)");
+    has(&t, "Withholding: federal off, California off");
+    assert!(!t.contains("Federal income tax"));
+}

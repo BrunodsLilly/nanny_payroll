@@ -1,6 +1,6 @@
 [package]
 name = "nanny_archive_files"
-description = "The payroll Archive as files: statements and year summaries through a DocumentRenderer port, the CSV and the backup, written through a BlobStore port (Google Drive, memory, later a folder or S3)."
+description = "The payroll Archive as files: statements and year summaries through two DocumentRenderers (HTML and PDF), the CSV and the backup, written through a BlobStore port (Google Drive, memory, later a folder or S3)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,5 +15,7 @@ nanny_render = { workspace = true }
 
 [dev-dependencies]
 nanny_blob_memory = { workspace = true }
+# The real PDF renderer in the tests, so they also show PDFs are rewritten only when they change.
+nanny_render_pdf = { workspace = true }
 nanny_store_memory = { workspace = true }
 pollster = "0.4"

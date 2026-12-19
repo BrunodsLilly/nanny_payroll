@@ -12,6 +12,7 @@ pub fn statement(st: &Statement) -> Html {
     let actions = html! {
         div.no-print.actions {
             button type="button" data-action="print" { "Print or save as PDF" }
+            button.secondary type="button" data-action="download-pdf" data-id=(id) { "Download PDF" }
             a.button.secondary href={ "#/edit/" (id) } { "Edit" }
             button.danger type="button" data-action="delete" data-id=(id) { "Delete" }
         }
@@ -26,6 +27,28 @@ pub fn statement(st: &Statement) -> Html {
 pub fn year(report: &YearReport, years: &[i32]) -> Html {
     let nav = html! { p { @for y in years { a href={ "#/year/" (y) } { (y) } " " } } };
     nanny_render::html(&nanny_document::year(report), &[(Slot::YearLinks, nav)])
+}
+
+/// The downloads page: for each year with pay weeks (newest first), its files.
+pub fn downloads(years: &[i32]) -> Html {
+    html! {
+        section.card {
+            h2 { "Downloads" }
+            @if years.is_empty() {
+                p { "No weeks yet. " a href="#/" { "Pay this week" } ", or import past weeks on the " a href="#/backup" { "Backup" } " page." }
+            } @else {
+                p { "Files are made in this browser from the weeks saved here; nothing is sent anywhere. Each week's pay statement can also be downloaded from its page." }
+                @for y in years {
+                    h3 { (y) }
+                    div.actions {
+                        button type="button" data-action="download-year-pdf" data-year=(y) { "Year summary (PDF)" }
+                        button type="button" data-action="download-statements-pdf" data-year=(y) { "All pay statements (PDF, one file)" }
+                        button.secondary type="button" data-action="download-csv" data-year=(y) { "Pay runs (CSV)" }
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn error(msg: &str) -> Html {
@@ -226,6 +249,8 @@ mod tests {
     //! The statement and year pages render the same HTML as before they moved to
     //! `nanny_render` and then to the document model. `statement.html` and `year.html` were
     //! captured from `master` (e7a84dd) on this synthetic run; the others from `de38fe2`.
+    //! The one change since: the statement page's "Download PDF" button, in the four statement
+    //! goldens.
     use super::*;
     use nanny_domain::{PaySettings, TaxTable, Totals, YearSummary, YearToDate, calculate};
 

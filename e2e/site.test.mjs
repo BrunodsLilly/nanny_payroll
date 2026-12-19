@@ -2,12 +2,15 @@
 // Usage: ./scripts/build-site.sh && node e2e/site.test.mjs   (needs the `playwright` package)
 // SITE=<folder> tests another build (default: site). With or without a Google Drive client id
 // built in, Drive stays off until the owner connects, so no request may leave the site.
-// Records a week, reloads, finds it still there, exports a backup, restores it in a fresh
-// browser profile, and fails on any console error or Content-Security-Policy violation.
+// Records a week, downloads its statement, the year summary and the year's statements as PDF
+// and the year's CSV (PDF text read back with pdfjs-dist), reloads, finds it still there,
+// exports a backup, restores it in a fresh browser profile, and fails on any console error or
+// Content-Security-Policy violation.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { chromium } from 'playwright';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const root = new URL(`../${process.env.SITE || 'site'}/`, import.meta.url).pathname;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css',
@@ -26,6 +29,28 @@ const shots = process.env.SHOTS;
 
 let failures = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures++; };
+
+// The text of a PDF, whitespace collapsed, and its page count.
+async function pdfText(buf) {
+  const task = getDocument({ data: new Uint8Array(buf), isEvalSupported: false });
+  const doc = await task.promise;
+  const parts = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const content = await (await doc.getPage(i)).getTextContent();
+    parts.push(content.items.map((it) => it.str).join(' '));
+  }
+  const pages = doc.numPages;
+  await task.destroy();
+  return { text: parts.join(' ').replace(/\s+/g, ' '), pages };
+}
+
+// Click, wait for the download, and return its file name and bytes.
+async function download(page, selector) {
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click(selector)]);
+  return { name: dl.suggestedFilename(), bytes: await readFile(await dl.path()) };
+}
+
+const isPdf = (b) => b.subarray(0, 5).toString('latin1') === '%PDF-';
 
 const browser = await chromium.launch();
 async function open(state) {
@@ -62,6 +87,34 @@ await page.click('text=Save this week');
 await page.waitForSelector('text=Pay statement');
 check(await page.isVisible('text=Test Household'), 'statement shows employer name');
 if (shots) await page.screenshot({ path: `${shots}/2-statement.png`, fullPage: true });
+const runId = decodeURIComponent(new URL(page.url()).hash.replace('#/run/', ''));
+
+const stmtPdf = await download(page, 'button[data-action=download-pdf]');
+const stmtText = await pdfText(stmtPdf.bytes);
+check(stmtPdf.name === `Pay statement 2026-06-05 ${runId}.pdf` && isPdf(stmtPdf.bytes) && stmtText.pages === 1
+  && stmtText.text.includes('Pay date 2026-06-05') && stmtText.text.includes('Net pay $807.89')
+  && stmtText.text.includes('Test Household'),
+  `statement downloads as "${stmtPdf.name}", a PDF with the pay date and net pay`);
+
+await page.goto(url + '#/downloads');
+await page.waitForSelector('text=Downloads');
+check(await page.getAttribute('nav a[href="#/downloads"]', 'aria-current') === 'page', 'Downloads is in the nav and marked');
+if (shots) await page.screenshot({ path: `${shots}/2b-downloads.png`, fullPage: true });
+const yearPdf = await download(page, 'button[data-action=download-year-pdf][data-year="2026"]');
+const yearText = await pdfText(yearPdf.bytes);
+check(yearPdf.name === 'Year summary 2026.pdf' && isPdf(yearPdf.bytes) && yearText.text.includes('2026 summary')
+  && yearText.text.includes('W-2 figures') && yearText.text.includes('Net pay $0.00 $807.89 $0.00 $0.00 $807.89') && yearText.text.includes('$1,000.00'),
+  `year summary downloads as "${yearPdf.name}", a PDF with the net pay and W-2 figures`);
+const allPdf = await download(page, 'button[data-action=download-statements-pdf][data-year="2026"]');
+const allText = await pdfText(allPdf.bytes);
+check(allPdf.name === 'Pay statements 2026.pdf' && isPdf(allPdf.bytes) && allText.pages === 1
+  && allText.text.includes('Pay date 2026-06-05') && allText.text.includes('Net pay $807.89'),
+  `the year's statements download as "${allPdf.name}", one PDF with the pay date and net pay`);
+const csvFile = await download(page, 'button[data-action=download-csv][data-year="2026"]');
+const csvText = csvFile.bytes.toString('utf8');
+check(csvFile.name === 'Pay runs 2026.csv' && csvText.split('\n')[0].startsWith('pay_date,')
+  && csvText.includes('2026-06-05') && csvText.split('\n').filter((l) => l.trim()).length === 2,
+  `the year's pay runs download as "${csvFile.name}", holding the week`);
 
 await page.reload();
 await page.goto(url + '#/history');

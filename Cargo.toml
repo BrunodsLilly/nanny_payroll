@@ -16,6 +16,7 @@ members = [
     "crates/adapters/archive-files",
     "crates/adapters/blob-memory",
     "crates/adapters/blob-gdrive",
+    "crates/adapters/render-pdf",
     # Driving adapters.
     "crates/adapters/web",
     "crates/adapters/cli",
@@ -32,6 +33,7 @@ default-members = [
     "crates/adapters/archive-files",
     "crates/adapters/blob-memory",
     "crates/adapters/blob-gdrive",
+    "crates/adapters/render-pdf",
     "crates/adapters/cli",
 ]
 
@@ -49,6 +51,7 @@ nanny_store_memory = { path = "crates/adapters/store-memory" }
 nanny_store_indexeddb = { path = "crates/adapters/store-indexeddb" }
 nanny_document = { path = "crates/document" }
 nanny_render = { path = "crates/render" }
+nanny_render_pdf = { path = "crates/adapters/render-pdf" }
 nanny_archive_files = { path = "crates/adapters/archive-files" }
 nanny_blob_memory = { path = "crates/adapters/blob-memory" }
 nanny_blob_gdrive = { path = "crates/adapters/blob-gdrive" }

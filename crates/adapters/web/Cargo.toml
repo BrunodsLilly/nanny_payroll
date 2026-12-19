@@ -15,6 +15,7 @@ nanny_domain = { workspace = true }
 nanny_store_indexeddb = { workspace = true }
 nanny_document = { workspace = true }
 nanny_render = { workspace = true }
+nanny_render_pdf = { workspace = true }
 nanny_archive_files = { workspace = true }
 nanny_blob_gdrive = { workspace = true }
 maud = { workspace = true }
@@ -55,3 +56,6 @@ web-sys = { version = "0.3", features = [
     "UrlSearchParams",
     "Window",
 ] }
+
+[dev-dependencies]
+nanny_document = { workspace = true, features = ["test-support"] }

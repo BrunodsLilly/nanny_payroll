@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { chromium } from 'playwright';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const CLIENT_ID = 'test-client-id.apps.googleusercontent.com';
 const root = new URL(`../${process.env.SITE || 'site-drive'}/`, import.meta.url).pathname;
@@ -30,7 +31,7 @@ const fail = (what) => check(false, what);
 
 // ---- A fake Google Drive: just the calls nanny_blob_gdrive makes. ----
 const drive = {
-  files: new Map(), // id -> { id, name, mimeType, parents, appProperties, trashed, content }
+  files: new Map(), // id -> { id, name, mimeType, parents, appProperties, trashed, content, bytes }
   tokens: new Set(),
   issued: [],
   next: 1,
@@ -56,8 +57,22 @@ function parseMultipart(contentType, buf) {
     return Buffer.from(body, 'latin1');
   });
   if (parts.length !== 2) throw new Error(`expected 2 parts, got ${parts.length}`);
-  return { meta: JSON.parse(parts[0].toString('utf8')), content: parts[1].toString('utf8') };
+  return { meta: JSON.parse(parts[0].toString('utf8')), content: parts[1].toString('utf8'), bytes: parts[1] };
 }
+
+// The text of a PDF, whitespace collapsed.
+async function pdfText(buf) {
+  const task = getDocument({ data: new Uint8Array(buf), isEvalSupported: false });
+  const doc = await task.promise;
+  const parts = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const content = await (await doc.getPage(i)).getTextContent();
+    parts.push(content.items.map((it) => it.str).join(' '));
+  }
+  await task.destroy();
+  return parts.join(' ').replace(/\s+/g, ' ');
+}
+const isPdf = (f) => !!f?.bytes && f.bytes.subarray(0, 5).toString('latin1') === '%PDF-' && f.mimeType === 'application/pdf';
 
 async function googleApis(route) {
   const req = route.request();
@@ -99,18 +114,18 @@ async function googleApis(route) {
   }
   if (upload && u.searchParams.get('uploadType') !== 'multipart') fail(`upload without multipart: ${u}`);
   if (upload && !id && method === 'POST') {
-    const { meta, content } = parseMultipart(await req.headerValue('content-type'), req.postDataBuffer());
+    const { meta, content, bytes } = parseMultipart(await req.headerValue('content-type'), req.postDataBuffer());
     const f = { id: `f${drive.next++}`, name: meta.name, mimeType: meta.mimeType, parents: meta.parents || [],
-      appProperties: meta.appProperties || {}, trashed: false, content };
+      appProperties: meta.appProperties || {}, trashed: false, content, bytes };
     drive.files.set(f.id, f);
     drive.uploads++;
     return json(route, 200, { id: f.id });
   }
   if (upload && id && method === 'PATCH') {
     if (!file) return json(route, 404, { error: { code: 404, message: 'File not found' } });
-    const { meta, content } = parseMultipart(await req.headerValue('content-type'), req.postDataBuffer());
+    const { meta, content, bytes } = parseMultipart(await req.headerValue('content-type'), req.postDataBuffer());
     if (meta.parents) fail('PATCH must move files with addParents/removeParents, not parents');
-    Object.assign(file, { name: meta.name, mimeType: meta.mimeType, trashed: !!meta.trashed, content,
+    Object.assign(file, { name: meta.name, mimeType: meta.mimeType, trashed: !!meta.trashed, content, bytes,
       appProperties: { ...file.appProperties, ...meta.appProperties } });
     const add = u.searchParams.get('addParents');
     const remove = u.searchParams.get('removeParents');
@@ -219,7 +234,7 @@ check(rootFolder?.name === 'Nanny payroll' && rootFolder.mimeType === 'applicati
   && rootFolder.parents.length === 0, 'folder "Nanny payroll" created');
 check(drive.one('file:backup')?.parents[0] === rootFolder?.id, 'backup written on connect');
 
-// 3. Record a week: the four files.
+// 3. Record a week: the six files.
 const runId = await recordWeek('2026-06-05', '40');
 await until('statement uploaded', () => drive.one(`file:statement/${runId}`)?.content);
 await page.goto(url + '#/settings');
@@ -243,15 +258,23 @@ check(summary?.name === 'Year summary 2026.html' && summary.parents[0] === y2026
 const csv = drive.one('file:year/2026/csv');
 check(csv?.name === 'Pay runs 2026.csv' && csv.parents[0] === y2026.id && csv.mimeType === 'text/csv'
   && csv.content.split('\n')[0].startsWith('pay_date,') && csv.content.includes('2026-06-05'), '2026/Pay runs 2026.csv has the week');
-check(drive.live().length === 7, `exactly 3 folders and 4 files in Drive (${drive.live().length})`);
+const stmtPdf = drive.one(`file:statement-pdf/${runId}`);
+check(stmtPdf?.name === `2026-06-05 ${runId}.pdf` && stmtPdf.parents[0] === statements.id && isPdf(stmtPdf)
+  && /Pay date 2026-06-05/.test(await pdfText(stmtPdf.bytes)) && (await pdfText(stmtPdf.bytes)).includes('Net pay $807.89'),
+  `2026/Pay statements/2026-06-05 ${runId}.pdf is the statement as PDF (pay date, net $807.89)`);
+const summaryPdf = drive.one('file:year/2026/summary-pdf');
+check(summaryPdf?.name === 'Year summary 2026.pdf' && summaryPdf.parents[0] === y2026.id && isPdf(summaryPdf)
+  && (await pdfText(summaryPdf.bytes)).includes('W-2 figures'), '2026/Year summary 2026.pdf has the W-2 figures');
+check(drive.live().length === 9, `exactly 3 folders and 6 files in Drive (${drive.live().length})`);
 
 // 4. Delete the week: its statement goes.
 await page.goto(url + `#/run/${runId}`);
 await page.click('button[data-action=delete]');
 await page.waitForURL(url + '#/history');
 await until('statement removed', () => !drive.files.has(stmt.id));
+await until('statement PDF removed', () => !drive.files.has(stmtPdf.id));
 await until('CSV rewritten', () => !drive.one('file:year/2026/csv')?.content.includes('2026-06-05'));
-check(!drive.files.has(stmt.id), 'deleting the week deletes its statement in Drive');
+check(!drive.files.has(stmt.id) && !drive.files.has(stmtPdf.id), 'deleting the week deletes its statement and its PDF in Drive');
 check(JSON.parse(drive.one('file:backup').content).runs.length === 0, 'backup in Drive has no weeks');
 
 // 5. Reload: the token is gone; a week recorded now waits as pending.
@@ -272,7 +295,8 @@ check(drive.calls.length === callsBefore, 'nothing is sent while signed out');
 const respBefore = driveResponses.length;
 await connect('Reconnect Google Drive');
 check(!(await page.isVisible('#drive >> text=Not saved to Drive yet')), 'after reconnecting nothing is pending');
-check(drive.one(`file:statement/${run2}`)?.name === `2026-06-12 ${run2}.html`, 'the week recorded while signed out is in Drive');
+check(drive.one(`file:statement/${run2}`)?.name === `2026-06-12 ${run2}.html`
+  && drive.one(`file:statement-pdf/${run2}`)?.name === `2026-06-12 ${run2}.pdf`, 'the week recorded while signed out is in Drive, HTML and PDF');
 const afterReload = driveResponses.slice(respBefore);
 check(afterReload.length > 0 && afterReload.every((r) => !r.fromServiceWorker()),
   `Drive requests are not served by the service worker (${afterReload.length} checked)`);
@@ -284,15 +308,15 @@ await page.goto(url + '#/settings');
 await page.waitForSelector('#drive >> text=Reconnect Google Drive');
 check(/Not saved to Drive yet/.test(await page.textContent('#drive') || ''), 'a 401 leaves the change pending and asks to reconnect');
 await connect('Reconnect Google Drive');
-check(!!drive.one(`file:statement/${run3}`), 'after reconnecting the pending week is written');
+check(!!drive.one(`file:statement/${run3}`) && isPdf(drive.one(`file:statement-pdf/${run3}`)), 'after reconnecting the pending week is written');
 
 // 8. Sync to Drive now: rewrites every file.
 const uploadsBefore = drive.uploads;
 await page.click('#drive >> text=Sync to Drive now');
-await until('sync now uploads', () => drive.uploads - uploadsBefore >= 5);
+await until('sync now uploads', () => drive.uploads - uploadsBefore >= 8);
 await allSaved();
-check(drive.uploads - uploadsBefore === 5, `"Sync to Drive now" rewrites all 5 files (${drive.uploads - uploadsBefore})`);
-check(drive.live().length === 8, `no duplicates in Drive (${drive.live().length} items)`);
+check(drive.uploads - uploadsBefore === 8, `"Sync to Drive now" rewrites all 8 files (${drive.uploads - uploadsBefore})`);
+check(drive.live().length === 11, `no duplicates in Drive (${drive.live().length} items)`);
 
 // 9. The token is only in memory.
 const stored = await page.evaluate(async () => {

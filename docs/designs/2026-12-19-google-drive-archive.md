@@ -65,7 +65,7 @@ Two layers, so the core speaks in payroll terms and Drive only stores bytes:
 ## Decisions (confirmed by Bruno before the agent starts; the agent does not change them)
 
 1. Drive is a **mirror**; IndexedDB stays the record. Making Drive the store of record (sync across phone and laptop) is a later change.
-2. Statements are self-contained HTML, not PDF, for now.
+2. Statements are self-contained HTML, not PDF, for now. (Dec 19 note: PDFs now go to Drive too, next to the HTML: `<pay date> <run id>.pdf` per statement and `Year summary <year>.pdf`; Bruno said yes. See `docs/designs/2026-12-19-pdf-downloads.md`.)
 3. Sharing the `Pay statements` folder with the nanny happens later, by hand in Drive, after she agrees. The app shares nothing.
 
 ## Known limits

@@ -1,0 +1,25 @@
+[package]
+name = "nanny_render_pdf"
+description = "Nanny payroll documents as PDF: the PDF adapter of the DocumentRenderer port (pdf-writer, an embedded Noto Sans subset with ToUnicode maps, US Letter). Pure Rust, deterministic, builds for wasm32."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# The embedded fonts are under the SIL Open Font License 1.1; see fonts/OFL.txt.
+include = ["src/**", "fonts/**", "tests/**", "Cargo.toml"]
+
+[dependencies]
+nanny_document = { workspace = true }
+# Low-level PDF writing (the Typst project). krilla was tried first and grew the site's
+# WebAssembly far past its budget; see the spike results in docs/designs/2026-12-19-pdf-downloads.md.
+pdf-writer = "0.16"
+# The character map, advance widths and metrics of the embedded fonts.
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+# Deflate for content streams and the embedded fonts, at a fixed level.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+[dev-dependencies]
+nanny_app = { workspace = true }
+nanny_document = { workspace = true, features = ["test-support"] }
+nanny_domain = { workspace = true }
+lopdf = { version = "0.48", default-features = false }
