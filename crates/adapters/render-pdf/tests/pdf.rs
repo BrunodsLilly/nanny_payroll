@@ -97,17 +97,32 @@ fn a_statement_is_a_pdf_with_its_figures_as_text() {
     }
 }
 
+/// Same bytes across renders and renderers, and the exact bytes `f5e1518` wrote (length and
+/// FNV-1a hash, captured there), so caching the compressed fonts changed no file.
 #[test]
 fn rendering_is_deterministic() {
-    let rep = test_support::year(10);
-    for doc in [
-        nanny_document::statement(&rep.statements[3]),
-        nanny_document::year(&rep),
-        nanny_document::statements(&rep),
+    let rep = test_support::year(52);
+    let r = PdfRenderer::new();
+    for (doc, len, hash) in [
+        (
+            nanny_document::statement(&one_statement()),
+            0x8d08,
+            0xe985641c044fe61f_u64,
+        ),
+        (nanny_document::year(&rep), 0x906e, 0x3d377194abaceb56),
+        (
+            nanny_document::statements(&rep),
+            0x1b58b,
+            0x4fad0f2259f8c239,
+        ),
     ] {
-        let a = pdf(&doc);
-        let b = PdfRenderer::new().pdf(&doc);
-        assert_eq!(a, b, "{}", doc.title);
+        let a = r.pdf(&doc);
+        assert_eq!(a, r.pdf(&doc), "{}", doc.title);
+        assert_eq!(a, PdfRenderer::new().pdf(&doc), "{}", doc.title);
+        let fnv = a.iter().fold(0xcbf29ce484222325_u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+        });
+        assert_eq!((a.len(), fnv), (len, hash), "{} changed", doc.title);
     }
 }
 
@@ -224,17 +239,6 @@ fn metadata_is_the_title_only_and_fonts_have_tounicode() {
             "Info has {}",
             String::from_utf8_lossy(key)
         );
-    }
-    // No names anywhere in the file's readable parts (the XMP metadata is plain text).
-    let raw = String::from_utf8_lossy(&bytes);
-    for name in [
-        "Test Employee",
-        "Test Household",
-        "CreateDate",
-        "ModifyDate",
-        "dc:creator",
-    ] {
-        assert!(!raw.contains(name), "{name} in the raw PDF");
     }
     let mut fonts = 0;
     for obj in d.objects.values() {

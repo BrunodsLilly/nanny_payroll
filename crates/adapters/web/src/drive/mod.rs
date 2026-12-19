@@ -270,6 +270,11 @@ impl BlobStore for DriveBlobs {
         d.schedule_flush();
         Ok(())
     }
+
+    /// Off: the archive renders nothing; connecting runs [`Drive::sync`], which writes it all.
+    fn is_active(&self) -> bool {
+        self.active().is_some()
+    }
 }
 
 /// What Google put in the URL fragment after sign-in.

@@ -1,14 +1,16 @@
 //! `FilesArchive` driven by the real use cases, over the in-memory blob store.
 
 use nanny_app::{Payroll, Profile, csv};
-use nanny_archive_files::FilesArchive;
+use nanny_archive_files::{BlobError, BlobStore, FilesArchive};
 use nanny_blob_memory::{MemoryBlobs, Write};
-use nanny_document::DocumentRenderer;
+use nanny_document::{DocumentRenderer, Rendered};
 use nanny_domain::{Cents, Date, Hours, PaySettings, WeekInput};
 use nanny_render::HtmlRenderer;
 use nanny_render_pdf::PdfRenderer;
 use nanny_store_memory::{FixedClock, MemoryStore, SequentialIds};
 use pollster::block_on;
+use std::cell::Cell;
+use std::rc::Rc;
 
 type App = Payroll<
     MemoryStore,
@@ -300,4 +302,92 @@ fn statement_and_year_files_unchanged() {
     ] {
         assert_eq!(blobs.get(key).unwrap().text(), golden, "{key}");
     }
+}
+
+/// A blob store that can be switched off, like Drive before the owner connects.
+#[derive(Clone, Default)]
+struct Switch {
+    blobs: MemoryBlobs,
+    on: Rc<Cell<bool>>,
+}
+
+impl BlobStore for Switch {
+    async fn put(&self, key: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<(), BlobError> {
+        self.blobs.put(key, name, mime, bytes).await
+    }
+    async fn remove(&self, key: &str) -> Result<(), BlobError> {
+        self.blobs.remove(key).await
+    }
+    fn is_active(&self) -> bool {
+        self.on.get()
+    }
+}
+
+/// Counts its renders.
+#[derive(Clone, Default)]
+struct Counting(Rc<Cell<usize>>);
+
+impl DocumentRenderer for Counting {
+    fn render(&self, _: &nanny_document::Document) -> Rendered {
+        self.0.set(self.0.get() + 1);
+        Rendered {
+            bytes: b"x".to_vec(),
+            mime: "text/plain",
+            extension: "txt",
+        }
+    }
+}
+
+#[test]
+fn an_inactive_store_renders_nothing_and_a_sync_after_writes_it_all() {
+    let (store, renders) = (Switch::default(), Counting::default());
+    let a = Payroll::new(
+        MemoryStore::default(),
+        MemoryStore::default(),
+        FixedClock(Date::new(2026, 12, 18).unwrap()),
+        SequentialIds::default(),
+    )
+    .with_archive(FilesArchive::new(
+        store.clone(),
+        renders.clone(),
+        renders.clone(),
+    ));
+    block_on(a.save_profile(&Profile {
+        pay: PaySettings {
+            hourly_rate: Cents(2500),
+            ..PaySettings::default()
+        },
+        ..Profile::default()
+    }))
+    .unwrap();
+    for d in ["2026-01-09", "2026-01-16", "2026-01-23"] {
+        block_on(a.record(week(d, 4000), None)).unwrap();
+    }
+    block_on(a.delete("run-0002")).unwrap();
+    let json = block_on(a.export()).unwrap().to_json();
+    block_on(a.import_backup(&json)).unwrap();
+    assert_eq!(renders.0.get(), 0, "renders while inactive");
+    assert!(store.blobs.take_log().is_empty(), "writes while inactive");
+
+    // Turning it on, then syncing (what connecting Drive does), writes the whole archive.
+    store.on.set(true);
+    block_on(a.sync_archive()).unwrap();
+    assert_eq!(
+        renders.0.get(),
+        2 * 2 + 2,
+        "two statements and the year, twice each"
+    );
+    assert_eq!(
+        store.blobs.keys(),
+        s(&[
+            "backup",
+            "statement-pdf/run-0001",
+            "statement-pdf/run-0003",
+            "statement/run-0001",
+            "statement/run-0003",
+            "year/2026/csv",
+            "year/2026/summary",
+            "year/2026/summary-pdf"
+        ])
+    );
 }

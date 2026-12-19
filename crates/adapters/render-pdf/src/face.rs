@@ -4,6 +4,7 @@
 
 use skrifa::MetadataProvider;
 use skrifa::instance::{LocationRef, Size};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) struct Face {
@@ -21,6 +22,8 @@ pub(crate) struct Face {
     pub(crate) descent: f32,
     pub(crate) cap_height: f32,
     pub(crate) bbox: [f32; 4],
+    /// The deflated font file and ToUnicode map, made on first use and the same in every PDF.
+    pub(crate) streams: OnceCell<(Vec<u8>, Vec<u8>)>,
 }
 
 impl Face {
@@ -61,6 +64,7 @@ impl Face {
                 b.x_max * scale,
                 b.y_max * scale,
             ],
+            streams: OnceCell::new(),
         })
     }
 

@@ -32,7 +32,8 @@ pub const PAGE_HEIGHT: f32 = 792.0;
 /// Fixed compression level, so the same document always gives the same bytes.
 const DEFLATE_LEVEL: u8 = 6;
 
-/// Documents as PDF files. Build it once and reuse it (clones share the parsed fonts).
+/// Documents as PDF files. Build it once and reuse it (clones share the parsed fonts and their
+/// compressed streams, made on the first render).
 #[derive(Clone)]
 pub struct PdfRenderer {
     regular: Rc<Face>,
@@ -210,15 +211,19 @@ fn write_font(pdf: &mut Pdf, alloc: &mut impl FnMut() -> Ref, id: Ref, base: &st
         })
         .font_file2(file);
 
-    let mut map = UnicodeCmap::new(Name(b"Custom"), system);
-    for (g, c) in &face.unicode {
-        map.pair(*g, *c);
-    }
-    let map = compress_to_vec_zlib(&map.finish(), DEFLATE_LEVEL);
-    pdf.cmap(cmap, &map).filter(Filter::FlateDecode);
+    let (map, data) = face.streams.get_or_init(|| {
+        let mut map = UnicodeCmap::new(Name(b"Custom"), system);
+        for (g, c) in &face.unicode {
+            map.pair(*g, *c);
+        }
+        (
+            compress_to_vec_zlib(&map.finish(), DEFLATE_LEVEL),
+            compress_to_vec_zlib(face.data, DEFLATE_LEVEL),
+        )
+    });
+    pdf.cmap(cmap, map).filter(Filter::FlateDecode);
 
-    let data = compress_to_vec_zlib(face.data, DEFLATE_LEVEL);
-    pdf.stream(file, &data)
+    pdf.stream(file, data)
         .filter(Filter::FlateDecode)
         .pair(Name(b"Length1"), face.data.len() as i32);
 }
@@ -230,5 +235,36 @@ impl DocumentRenderer for PdfRenderer {
             mime: "application/pdf",
             extension: "pdf",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nanny_document::{Block, Kind, Styles, Text};
+
+    /// Each font's streams are compressed on the first render and reused after.
+    #[test]
+    fn fonts_are_compressed_once_per_renderer() {
+        let doc = Document {
+            title: "Cache".into(),
+            kind: Kind::Statement,
+            blocks: vec![Block::Paragraph {
+                text: Text::plain("Hello"),
+                styles: Styles::PLAIN,
+            }],
+        };
+        let r = PdfRenderer::new();
+        let ptrs = |r: &PdfRenderer| {
+            [&r.regular, &r.bold].map(|f| {
+                let (m, d) = f.streams.get().expect("streams made by the first render");
+                (m.as_ptr(), d.as_ptr())
+            })
+        };
+        assert!(r.regular.streams.get().is_none() && r.bold.streams.get().is_none());
+        let first = r.pdf(&doc);
+        let before = ptrs(&r);
+        assert_eq!(r.clone().pdf(&doc), first);
+        assert_eq!(ptrs(&r), before, "streams compressed again");
     }
 }

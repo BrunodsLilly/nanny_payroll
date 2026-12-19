@@ -48,6 +48,12 @@ pub trait BlobStore {
     async fn put(&self, key: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<(), BlobError>;
     /// Removing a key that was never written is not an error.
     async fn remove(&self, key: &str) -> Result<(), BlobError>;
+    /// False while the store keeps nothing (Drive off), so the archive skips rendering files
+    /// that would be dropped. Whoever turns it on syncs the whole archive; that sync only
+    /// writes, so removals skipped while inactive are not replayed.
+    fn is_active(&self) -> bool {
+        true
+    }
 }
 
 pub const JSON: &str = "application/json";
@@ -147,6 +153,9 @@ impl<B: BlobStore, H: DocumentRenderer, P: DocumentRenderer> FilesArchive<B, H, 
 
 impl<B: BlobStore, H: DocumentRenderer, P: DocumentRenderer> Archive for FilesArchive<B, H, P> {
     async fn save_backup(&self, backup: &Backup) -> Result<(), ArchiveError> {
+        if !self.blobs.is_active() {
+            return Ok(());
+        }
         let json = backup.to_json();
         Ok(self
             .blobs
@@ -160,6 +169,9 @@ impl<B: BlobStore, H: DocumentRenderer, P: DocumentRenderer> Archive for FilesAr
     }
 
     async fn save_statement(&self, st: &Statement) -> Result<(), ArchiveError> {
+        if !self.blobs.is_active() {
+            return Ok(());
+        }
         let doc = nanny_document::statement(st);
         let name = |ext: &str| layout::statement_name(&st.run, ext);
         // Write both, then report the first failure.
@@ -179,6 +191,9 @@ impl<B: BlobStore, H: DocumentRenderer, P: DocumentRenderer> Archive for FilesAr
     }
 
     async fn remove_statement(&self, run_id: &str) -> Result<(), ArchiveError> {
+        if !self.blobs.is_active() {
+            return Ok(());
+        }
         let a = self.blobs.remove(&layout::statement_key(run_id)).await;
         let b = self.blobs.remove(&layout::statement_pdf_key(run_id)).await;
         a?;
@@ -186,6 +201,9 @@ impl<B: BlobStore, H: DocumentRenderer, P: DocumentRenderer> Archive for FilesAr
     }
 
     async fn save_year(&self, report: &YearReport) -> Result<(), ArchiveError> {
+        if !self.blobs.is_active() {
+            return Ok(());
+        }
         let y = report.year();
         let doc = nanny_document::year(report);
         let name = |ext: &str| layout::year_summary_name(y, ext);
