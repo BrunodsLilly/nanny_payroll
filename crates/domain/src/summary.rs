@@ -30,6 +30,9 @@ pub struct Totals {
     pub ca_ett: Cents,
     pub sick_hours_accrued: Hours,
     pub sick_hours_used: Hours,
+    /// W-2 box 12 code TT, from each run's inputs ([`PayRun::flsa_overtime_premium`]).
+    #[serde(default)]
+    pub flsa_overtime_premium: Cents,
 }
 
 impl Totals {
@@ -59,6 +62,7 @@ impl Totals {
         self.ca_ett += x.ca_ett;
         self.sick_hours_accrued += x.sick_hours_accrued;
         self.sick_hours_used += x.sick_hours;
+        self.flsa_overtime_premium += r.flsa_overtime_premium();
     }
 
     /// Owed to the EDD: UI, ETT, SDI and CA income tax withheld.
@@ -88,7 +92,7 @@ pub struct YearSummary {
     pub year_total: Totals,
 }
 
-/// W-2 boxes, from a year's totals.
+/// W-2 boxes, from a year's totals (2026 form; see `tests/fixtures/w2_2026.md`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct W2 {
     pub box1_wages: Cents,
@@ -97,9 +101,87 @@ pub struct W2 {
     pub box4_social_security_tax: Cents,
     pub box5_medicare_wages: Cents,
     pub box6_medicare_tax: Cents,
+    /// Box 12, code TT: qualified overtime compensation (the FLSA premium).
+    pub box12_tt_qualified_overtime: Cents,
+    /// Box 14a "Other", labeled CASDI.
     pub box14_ca_sdi: Cents,
     pub box16_state_wages: Cents,
     pub box17_state_income_tax: Cents,
+}
+
+impl W2 {
+    /// For a live-in domestic worker, exempt from FLSA overtime (29 USC 213(b)(21)): no TT.
+    pub fn live_in(self) -> W2 {
+        W2 {
+            box12_tt_qualified_overtime: Cents::ZERO,
+            ..self
+        }
+    }
+}
+
+/// W-3 box b, kind of payer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KindOfPayer {
+    Household,
+}
+
+impl KindOfPayer {
+    pub fn label(&self) -> &'static str {
+        match self {
+            KindOfPayer::Household => "Hshld. emp.",
+        }
+    }
+}
+
+/// W-3 box b, kind of employer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KindOfEmployer {
+    NoneApply,
+}
+
+impl KindOfEmployer {
+    pub fn label(&self) -> &'static str {
+        match self {
+            KindOfEmployer::NoneApply => "None apply",
+        }
+    }
+}
+
+/// The W-3 a household employer sends with its W-2s: their totals. Code TT and box 14a are
+/// not carried to the W-3.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct W3 {
+    pub kind_of_payer: KindOfPayer,
+    pub kind_of_employer: KindOfEmployer,
+    /// Box c: the number of W-2s.
+    pub forms: u32,
+    pub box1_wages: Cents,
+    pub box2_federal_income_tax: Cents,
+    pub box3_social_security_wages: Cents,
+    pub box4_social_security_tax: Cents,
+    pub box5_medicare_wages: Cents,
+    pub box6_medicare_tax: Cents,
+    pub box16_state_wages: Cents,
+    pub box17_state_income_tax: Cents,
+}
+
+impl W3 {
+    pub fn household(w2s: &[W2]) -> W3 {
+        let sum = |f: fn(&W2) -> Cents| w2s.iter().map(f).sum();
+        W3 {
+            kind_of_payer: KindOfPayer::Household,
+            kind_of_employer: KindOfEmployer::NoneApply,
+            forms: w2s.len() as u32,
+            box1_wages: sum(|w| w.box1_wages),
+            box2_federal_income_tax: sum(|w| w.box2_federal_income_tax),
+            box3_social_security_wages: sum(|w| w.box3_social_security_wages),
+            box4_social_security_tax: sum(|w| w.box4_social_security_tax),
+            box5_medicare_wages: sum(|w| w.box5_medicare_wages),
+            box6_medicare_tax: sum(|w| w.box6_medicare_tax),
+            box16_state_wages: sum(|w| w.box16_state_wages),
+            box17_state_income_tax: sum(|w| w.box17_state_income_tax),
+        }
+    }
 }
 
 impl YearSummary {
@@ -126,6 +208,7 @@ impl YearSummary {
             box4_social_security_tax: t.social_security,
             box5_medicare_wages: t.gross,
             box6_medicare_tax: t.medicare,
+            box12_tt_qualified_overtime: t.flsa_overtime_premium,
             box14_ca_sdi: t.sdi,
             box16_state_wages: t.gross,
             box17_state_income_tax: t.california_income_tax,

@@ -2,7 +2,7 @@
 //! (the page's Content-Security-Policy forbids them).
 
 use maud::{Html, html};
-use nanny_app::{Profile, Statement, YearReport};
+use nanny_app::{MissingField, Profile, Statement, YearReport};
 use nanny_document::{Slot, employer, signed, slip};
 use nanny_domain::{Cents, Date, Hours, PayResult, PayRun, WeekInput};
 
@@ -29,8 +29,9 @@ pub fn year(report: &YearReport, years: &[i32]) -> Html {
     nanny_render::html(&nanny_document::year(report), &[(Slot::YearLinks, nav)])
 }
 
-/// The downloads page: for each year with pay weeks (newest first), its files.
-pub fn downloads(years: &[i32]) -> Html {
+/// The downloads page: for each year with pay weeks (newest first), its files and tax forms,
+/// and what Settings still lacks for the tax forms.
+pub fn downloads(years: &[i32], missing: &[MissingField]) -> Html {
     html! {
         section.card {
             h2 { "Downloads" }
@@ -45,7 +46,18 @@ pub fn downloads(years: &[i32]) -> Html {
                         button type="button" data-action="download-statements-pdf" data-year=(y) { "All pay statements (PDF, one file)" }
                         button.secondary type="button" data-action="download-csv" data-year=(y) { "Pay runs (CSV)" }
                     }
+                    h3 { "Tax forms " (y) }
+                    div.actions {
+                        button type="button" data-action="download-w2-pdf" data-year=(y) { "W-2 for the employee (PDF)" }
+                        button type="button" data-action="download-w2-entry-pdf" data-year=(y) { "W-2 and W-3 entry sheet (PDF)" }
+                    }
                 }
+                @if !missing.is_empty() {
+                    h3 { "Missing for tax forms" }
+                    ul { @for m in missing { li { (m.label()) } } }
+                    p { "Until these are set, the forms show \"(not set)\" in their place. " a href="#/settings" { "Add them in Settings" } "." }
+                }
+                p.muted.small { "Tax forms are not tax advice; check them against the official instructions. You file Copy A and the W-3 yourself in SSA Business Services Online." }
             }
         }
     }
@@ -189,6 +201,20 @@ pub fn settings(p: &Profile) -> Html {
                     }
                 }
                 fieldset {
+                    legend { "For tax forms (stay in this browser and your backup)" }
+                    div.grid {
+                        label { "Employer EIN" input type="text" name="employer_ein" autocomplete="off" value=(opt(&p.employer_ein)); }
+                        label { "EDD employer account number" input type="text" inputmode="numeric" name="employer_state_id" autocomplete="off" value=(opt(&p.employer_state_id)); }
+                    }
+                    (address_fields("employer", "Employer", p.employer_address.as_ref()))
+                    (address_fields("employee", "Employee", p.employee_address.as_ref()))
+                    div.grid {
+                        label { "Employee SSN, last 4 digits only" input type="text" inputmode="numeric" maxlength="4" name="employee_ssn_last4" autocomplete="off" value=(p.employee_ssn_last4.as_ref().map(|s| s.digits().to_string()).unwrap_or_default()); }
+                    }
+                    label.check { input type="checkbox" name="employee_lives_in" value="1" checked[p.employee_lives_in]; " The employee lives in my home (no overtime code TT on the W-2)" }
+                    small { "The full SSN is never stored; you type it into SSA's site when you file." }
+                }
+                fieldset {
                     legend { "Pay" }
                     div.grid {
                         label { "Hourly rate ($)" input type="text" inputmode="decimal" name="hourly_rate" required value=(rate); }
@@ -205,6 +231,24 @@ pub fn settings(p: &Profile) -> Html {
                 div.actions { button type="submit" { "Save settings" } }
             }
             p.muted.small { "Changing settings affects new and edited weeks. Saved weeks keep the settings they were paid with." }
+        }
+    }
+}
+
+fn opt(v: &Option<impl ToString>) -> String {
+    v.as_ref().map(ToString::to_string).unwrap_or_default()
+}
+
+/// Street, city, state and ZIP inputs named `<who>_street` and so on.
+fn address_fields(who: &str, label: &str, a: Option<&nanny_domain::Address>) -> Html {
+    let get =
+        |f: fn(&nanny_domain::Address) -> &str| a.map(|a| f(a).to_string()).unwrap_or_default();
+    html! {
+        div.grid {
+            label { (label) " street" input type="text" name={ (who) "_street" } autocomplete="off" value=(get(nanny_domain::Address::street)); }
+            label { "City" input type="text" name={ (who) "_city" } autocomplete="off" value=(get(nanny_domain::Address::city)); }
+            label { "State" input type="text" maxlength="2" name={ (who) "_state" } autocomplete="off" value=(get(nanny_domain::Address::state)); }
+            label { "ZIP" input type="text" inputmode="numeric" name={ (who) "_zip" } autocomplete="off" value=(get(nanny_domain::Address::zip)); }
         }
     }
 }
@@ -294,6 +338,7 @@ mod tests {
             employee_name: "Test Employee".into(),
             employer_name: "Test Household".into(),
             pay: run.settings.clone(),
+            ..Profile::default()
         };
         let sum = YearSummary::build(2026, std::slice::from_ref(&run));
         (run, profile, sum)
@@ -342,6 +387,7 @@ mod tests {
             employee_name: "Test Employee".into(),
             employer_name: "Test Household".into(),
             pay: pay.clone(),
+            ..Profile::default()
         }
     }
 
@@ -368,6 +414,7 @@ mod tests {
             employee_name: String::new(),
             employer_name: String::new(),
             pay: run.settings.clone(),
+            ..Profile::default()
         };
         (run, profile)
     }
@@ -511,7 +558,7 @@ mod tests {
             employer_address: Some(a.clone()),
             employee_address: Some(a),
             employee_ssn_last4: nanny_domain::SsnLast4::parse("0000"),
-            employer_state_id: Some("00000000".into()),
+            employer_state_id: nanny_domain::EddAccount::parse("00000000"),
             employee_lives_in: true,
         }
     }
@@ -561,7 +608,7 @@ mod tests {
             ("employer_city", "Testville"),
             ("employer_state", "CA"),
             ("employer_zip", "90000"),
-            ("employer_state_id", "00000000"),
+            ("employer_state_id", "000-0000-0"),
             ("employee_street", "1 Test Street"),
             ("employee_city", "Testville"),
             ("employee_state", "CA"),

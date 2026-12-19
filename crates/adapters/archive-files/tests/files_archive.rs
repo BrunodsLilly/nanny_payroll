@@ -41,6 +41,7 @@ fn app() -> (App, MemoryBlobs) {
             hourly_rate: Cents(2500),
             ..PaySettings::default()
         },
+        ..Profile::default()
     }))
     .unwrap();
     blobs.take_log();

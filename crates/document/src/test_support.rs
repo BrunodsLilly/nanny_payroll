@@ -15,6 +15,7 @@ pub fn profile() -> Profile {
             hourly_rate: Cents(2550),
             ..PaySettings::default()
         },
+        ..Profile::default()
     }
 }
 
@@ -118,7 +119,7 @@ pub fn tax_profile() -> Profile {
         employer_address: Some(address.clone()),
         employee_address: Some(address),
         employee_ssn_last4: nanny_domain::SsnLast4::parse("0000"),
-        employer_state_id: Some("00000000".into()),
+        employer_state_id: nanny_domain::EddAccount::parse("00000000"),
         employee_lives_in: false,
     }
 }

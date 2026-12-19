@@ -1,7 +1,9 @@
 //! Read the page's forms into domain values. Validation messages are for people.
 
 use nanny_app::Profile;
-use nanny_domain::{Cents, Date, Hours, PaySettings, WeekInput};
+use nanny_domain::{
+    Address, Cents, Date, EddAccount, Ein, Hours, PaySettings, SsnLast4, WeekInput,
+};
 use web_sys::{FormData, HtmlFormElement};
 
 pub struct Fields(FormData);
@@ -20,10 +22,6 @@ impl Fields {
             .to_string()
     }
 
-    pub fn checked(&self, name: &str) -> bool {
-        !self.text(name).is_empty()
-    }
-
     fn hours(&self, name: &str, label: &str) -> Result<Hours, String> {
         let v = self.text(name);
         if v.is_empty() {
@@ -32,14 +30,6 @@ impl Fields {
         Hours::parse(&v).ok_or(format!(
             "{label}: \"{v}\" is not a number of hours (up to 2 decimals)."
         ))
-    }
-
-    fn percent_bp(&self, name: &str, label: &str) -> Result<u32, String> {
-        let v = self.text(name);
-        // "1.3" percent, parsed as hundredths, is 130 basis points.
-        Hours::parse(&v)
-            .map(|h| h.0)
-            .ok_or(format!("{label}: \"{v}\" is not a percentage like 1.3."))
     }
 }
 
@@ -63,25 +53,84 @@ pub fn week(f: &Fields) -> Result<WeekInput, String> {
 }
 
 pub fn profile(f: &Fields) -> Result<Profile, String> {
-    let rate = f.text("hourly_rate");
+    profile_from(&|name: &str| f.text(name))
+}
+
+/// The settings form, read through `text` (a field's trimmed value, empty when absent).
+pub fn profile_from(text: &dyn Fn(&str) -> String) -> Result<Profile, String> {
+    let rate = text("hourly_rate");
     let hourly_rate =
         Cents::parse(&rate).ok_or(format!("Hourly rate: \"{rate}\" is not an amount."))?;
-    let allow = f.text("ca_allowances");
+    let allow = text("ca_allowances");
     let ca_allowances: u8 = allow
         .parse()
         .map_err(|_| format!("California allowances: \"{allow}\" is not a whole number."))?;
+    let percent_bp = |name: &str, label: &str| {
+        let v = text(name);
+        // "1.3" percent, parsed as hundredths, is 130 basis points.
+        Hours::parse(&v)
+            .map(|h| h.0)
+            .ok_or(format!("{label}: \"{v}\" is not a percentage like 1.3."))
+    };
+    // Messages for identity numbers never repeat what was typed.
+    let ein = text("employer_ein");
+    let employer_ein = if ein.is_empty() {
+        None
+    } else {
+        Some(Ein::parse(&ein).ok_or("Employer EIN: enter 9 digits, like 00-0000000.")?)
+    };
+    let last4 = text("employee_ssn_last4");
+    let employee_ssn_last4 = if last4.is_empty() {
+        None
+    } else {
+        Some(SsnLast4::parse(&last4).ok_or("Employee SSN last 4: enter the last 4 digits only.")?)
+    };
+    let state_id = text("employer_state_id");
+    let employer_state_id = if state_id.is_empty() {
+        None
+    } else {
+        Some(
+            EddAccount::parse(&state_id)
+                .ok_or("EDD employer account number: enter 8 digits, like 000-0000-0.")?,
+        )
+    };
     Ok(Profile {
-        employee_name: f.text("employee_name"),
-        employer_name: f.text("employer_name"),
+        employee_name: text("employee_name"),
+        employer_name: text("employer_name"),
         pay: PaySettings {
             hourly_rate,
-            sdi_bp: f.percent_bp("sdi", "CA SDI")?,
-            withhold_federal: f.checked("withhold_federal"),
-            withhold_california: f.checked("withhold_california"),
+            sdi_bp: percent_bp("sdi", "CA SDI")?,
+            withhold_federal: !text("withhold_federal").is_empty(),
+            withhold_california: !text("withhold_california").is_empty(),
             ca_allowances,
-            ca_ui_bp: f.percent_bp("ca_ui", "CA UI rate")?,
+            ca_ui_bp: percent_bp("ca_ui", "CA UI rate")?,
         },
+        employer_ein,
+        employer_address: address(text, "employer", "Employer address")?,
+        employee_address: address(text, "employee", "Employee address")?,
+        employee_ssn_last4,
+        employer_state_id,
+        employee_lives_in: !text("employee_lives_in").is_empty(),
     })
+}
+
+/// `<who>_street`, `_city`, `_state` and `_zip`: all empty is no address; otherwise all must
+/// make a valid one.
+fn address(
+    text: &dyn Fn(&str) -> String,
+    who: &str,
+    label: &str,
+) -> Result<Option<Address>, String> {
+    let [street, city, state, zip] =
+        ["street", "city", "state", "zip"].map(|p| text(&format!("{who}_{p}")));
+    if [&street, &city, &state, &zip].iter().all(|s| s.is_empty()) {
+        return Ok(None);
+    }
+    Address::new(&street, &city, &state, &zip)
+        .map(Some)
+        .ok_or(format!(
+            "{label}: fill in the street, city, two-letter state and 5-digit ZIP."
+        ))
 }
 
 #[cfg(test)]
@@ -152,7 +201,7 @@ mod tests {
             "1 Test Street, Testville, CA 90000"
         );
         assert_eq!(p.employee_ssn_last4.unwrap().to_string(), "XXX-XX-0000");
-        assert_eq!(p.employer_state_id.as_deref(), Some("00000000"));
+        assert_eq!(p.employer_state_id.unwrap().to_string(), "000-0000-0");
         assert!(p.employee_lives_in);
     }
 
@@ -174,6 +223,24 @@ mod tests {
             extra.push((field, value));
             let err = read(&form(&extra)).unwrap_err();
             assert!(err.contains(words), "{field}={value:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn identity_number_errors_never_repeat_the_input() {
+        for (field, value) in [
+            ("employer_ein", "98-765432"),
+            ("employee_ssn_last4", "98765"),
+            ("employer_state_id", "9876543"),
+        ] {
+            let mut extra = FULL.to_vec();
+            extra.retain(|(k, _)| *k != field);
+            extra.push((field, value));
+            let err = read(&form(&extra)).unwrap_err();
+            assert!(
+                !err.contains(value) && !err.contains("9876"),
+                "{field}: {err}"
+            );
         }
     }
 

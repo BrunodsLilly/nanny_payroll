@@ -138,6 +138,8 @@ fn listen() {
                 ("download-year-pdf", Some(y)) => downloads::year(y).await,
                 ("download-statements-pdf", Some(y)) => downloads::statements(y).await,
                 ("download-csv", Some(y)) => downloads::csv(y).await,
+                ("download-w2-pdf", Some(y)) => downloads::w2_copies(y).await,
+                ("download-w2-entry-pdf", Some(y)) => downloads::w2_entry_sheet(y).await,
                 _ => Ok(()),
             };
             if let Err(e) = done {
@@ -248,10 +250,7 @@ async fn route() {
             .await
             .map(|r| views::backup(app().today(), r.len())),
         ["about"] => Ok(views::about(drive::client_id().is_some())),
-        ["downloads"] => app()
-            .history()
-            .await
-            .map(|r| views::downloads(&years_with_runs(&r))),
+        ["downloads"] => downloads_page().await,
         ["run", id] => statement(id).await,
         ["edit", id] => edit(id).await,
         ["year"] => year(app().today().year).await,
@@ -265,6 +264,12 @@ async fn route() {
     if run_form().is_some() {
         update_preview().await;
     }
+}
+
+async fn downloads_page() -> Result<Html, AppError> {
+    let runs = app().history().await?;
+    let missing = nanny_app::MissingField::of(&app().profile().await?);
+    Ok(views::downloads(&years_with_runs(&runs), &missing))
 }
 
 async fn home() -> Result<Html, AppError> {

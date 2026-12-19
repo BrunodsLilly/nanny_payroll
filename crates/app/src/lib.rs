@@ -7,6 +7,7 @@ pub mod ports;
 pub mod profile;
 pub mod report;
 pub mod service;
+pub mod tax;
 
 pub use backup::Backup;
 pub use ports::{
@@ -15,3 +16,4 @@ pub use ports::{
 pub use profile::Profile;
 pub use report::{Statement, YearReport};
 pub use service::{AppError, ImportReport, Payroll};
+pub use tax::{MissingField, TaxForms};

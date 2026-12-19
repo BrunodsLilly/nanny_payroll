@@ -140,6 +140,18 @@ pub struct PayResult {
     pub ca_ui_wages: Cents,
     pub sick_hours_accrued: Hours,
     pub warnings: Vec<Warning>,
+    /// This week's [`flsa_overtime_premium`]. Absent (0) from runs stored before it existed,
+    /// so year totals compute it from the run's inputs instead ([`crate::PayRun`]).
+    #[serde(default)]
+    pub flsa_overtime_premium: Cents,
+}
+
+/// The FLSA overtime premium for a week (W-2 box 12 code TT): half of `rate` for each hour
+/// worked past 40, daily-overtime hours included, sick hours not; rounded like overtime pay.
+/// California-only daily overtime adds nothing.
+pub fn flsa_overtime_premium(hours_worked: Hours, rate: Cents) -> Cents {
+    let over = hours_worked.saturating_sub(WEEKLY_OT_AFTER);
+    Cents(div_round(over.0 as i128 * rate.0 as i128, 200) as i64)
 }
 
 /// Calculate one week. `table` must be the table for `input.pay_date.year`.
@@ -163,6 +175,7 @@ pub fn calculate(
     let regular_pay = Cents(div_round(regular_hours.0 as i128 * rate, 100) as i64);
     let overtime_pay = Cents(div_round(overtime_hours.0 as i128 * rate * 3, 200) as i64);
     let sick_pay = Cents(div_round(sick_hours.0 as i128 * rate, 100) as i64);
+    let flsa_overtime_premium = flsa_overtime_premium(hours, settings.hourly_rate);
     let gross = regular_pay + overtime_pay + sick_pay;
 
     let ss_room = Cents(table.social_security_wage_base) - ytd.gross;
@@ -258,6 +271,7 @@ pub fn calculate(
         ca_ui_wages,
         sick_hours_accrued,
         warnings,
+        flsa_overtime_premium,
     }
 }
 

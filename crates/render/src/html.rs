@@ -11,7 +11,7 @@ use nanny_document::{Align, Block, Document, Grid, Kind, Line, LineKind, Slot, S
 pub fn html(doc: &Document, slots: &[(Slot, Html)]) -> Html {
     let class = match doc.kind {
         Kind::Statement | Kind::Statements => "card statement",
-        Kind::Year => "card",
+        Kind::Year | Kind::TaxForm => "card",
     };
     html! {
         @for part in doc.blocks.split(|b| *b == Block::PageBreak) {

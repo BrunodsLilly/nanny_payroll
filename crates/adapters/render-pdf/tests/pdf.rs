@@ -263,6 +263,7 @@ fn empty_names_and_withholding_off_render() {
             withhold_california: false,
             ..test_support::profile().pay
         },
+        ..Profile::default()
     };
     let st = test_support::statement(
         &profile,

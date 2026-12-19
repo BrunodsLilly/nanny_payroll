@@ -5,8 +5,8 @@
 
 use nanny_app::{MissingField, Payroll, Profile, TaxForms};
 use nanny_domain::{
-    Address, Cents, Date, Ein, Hours, KindOfPayer, PaySettings, SsnLast4, W3, WeekInput,
-    YearSummary,
+    Address, Cents, Date, EddAccount, Ein, Hours, KindOfPayer, PaySettings, SsnLast4, W3,
+    WeekInput, YearSummary,
 };
 use nanny_store_memory::{FixedClock, MemoryStore, SequentialIds};
 use pollster::block_on;
@@ -50,7 +50,7 @@ fn full() -> Profile {
         employer_address: Some(address()),
         employee_address: Some(address()),
         employee_ssn_last4: SsnLast4::parse("0000"),
-        employer_state_id: Some("00000000".into()),
+        employer_state_id: EddAccount::parse("00000000"),
         employee_lives_in: false,
     }
 }
@@ -272,4 +272,108 @@ fn the_backup_never_holds_more_than_the_last_four() {
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["profile"]["employee_ssn_last4"], "0000");
     assert_eq!(v["profile"]["employer_ein"], "00-0000000");
+}
+
+/// The fixture year of `crates/domain/tests/fixtures/w2_2026.md`: 52 Fridays from 2026-01-02,
+/// 40 h but for the listed weeks (date, hours, daily overtime, sick hours).
+fn fixture_weeks() -> Vec<WeekInput> {
+    let special = [
+        ("2026-03-06", 4500, 0, 0),
+        ("2026-03-20", 3200, 0, 800),
+        ("2026-04-17", 3800, 200, 0),
+        ("2026-06-12", 4400, 200, 0),
+        ("2026-07-31", 4800, 0, 0),
+        ("2026-09-11", 4200, 300, 0),
+        ("2026-10-23", 2400, 0, 1600),
+    ];
+    let mut d = Date::new(2026, 1, 2).unwrap();
+    let mut weeks = Vec::new();
+    while d.year == 2026 {
+        let ds = d.to_string();
+        let (h, daily, sick) = special
+            .iter()
+            .find(|s| s.0 == ds)
+            .map(|s| (s.1, s.2, s.3))
+            .unwrap_or((4000, 0, 0));
+        weeks.push(WeekInput {
+            pay_date: d,
+            hours: Hours(h),
+            daily_overtime: Hours(daily),
+            sick_hours_used: Hours(sick),
+            ..WeekInput::default()
+        });
+        for _ in 0..7 {
+            d = Date::new(d.year, d.month, d.day + 1)
+                .or_else(|| Date::new(d.year, d.month + 1, 1))
+                .or_else(|| Date::new(d.year + 1, 1, 1))
+                .unwrap();
+        }
+    }
+    weeks
+}
+
+#[test]
+fn runs_stored_before_tt_existed_still_give_the_fixture_tt() {
+    // Record the fixture year, then store its runs as the app stored them before this change:
+    // the result has no `flsa_overtime_premium`, and nothing recomputes them.
+    let a = app();
+    block_on(a.save_profile(&full())).unwrap();
+    for w in fixture_weeks() {
+        block_on(a.record(w, None)).unwrap();
+    }
+    let mut v = serde_json::to_value(block_on(a.history()).unwrap()).unwrap();
+    for run in v.as_array_mut().unwrap() {
+        let result = run["result"].as_object_mut().unwrap();
+        assert!(result.remove("flsa_overtime_premium").is_some());
+    }
+    let old: Vec<nanny_domain::PayRun> = serde_json::from_value(v).unwrap();
+    assert_eq!(old.len(), 52);
+    assert!(
+        old.iter()
+            .all(|r| r.result.flsa_overtime_premium == Cents::ZERO)
+    );
+
+    let store = MemoryStore::default();
+    block_on(nanny_app::PayRunStore::put_many(&store, &old)).unwrap();
+    block_on(nanny_app::SettingsStore::save(&store, &full())).unwrap();
+    let b = Payroll::new(
+        store.clone(),
+        store,
+        FixedClock(Date::new(2026, 12, 19).unwrap()),
+        SequentialIds::default(),
+    );
+    let forms = block_on(b.tax_forms(2026)).unwrap().unwrap();
+    assert_eq!(forms.w2.box1_wages, Cents(6_007_800));
+    assert_eq!(forms.w2.box12_tt_qualified_overtime, Cents(27_075));
+}
+
+/// A backup of `full()` with one profile value replaced.
+fn backup_with(key: &str, value: serde_json::Value) -> String {
+    let a = app();
+    block_on(a.save_profile(&full())).unwrap();
+    let mut v: serde_json::Value =
+        serde_json::from_str(&block_on(a.export()).unwrap().to_json()).unwrap();
+    v["profile"][key] = value;
+    serde_json::to_string(&v).unwrap()
+}
+
+#[test]
+fn a_backup_with_a_bad_ein_is_refused_without_repeating_it() {
+    let bad = ["98", "765432"].join("-");
+    let err = block_on(app().import_backup(&backup_with("employer_ein", bad.clone().into())))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not an EIN"), "{err}");
+    assert!(!err.contains(&bad) && !err.contains("765432"), "{err}");
+}
+
+#[test]
+fn a_backup_with_an_invalid_address_is_refused() {
+    let bad = serde_json::json!({
+        "street": "1 Test Street", "city": "Testville", "state": "California", "zip": "90000"
+    });
+    let err = block_on(app().import_backup(&backup_with("employee_address", bad)))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not a valid address"), "{err}");
 }

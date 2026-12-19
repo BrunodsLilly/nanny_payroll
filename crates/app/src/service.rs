@@ -7,6 +7,7 @@ use crate::ports::{
 };
 use crate::profile::Profile;
 use crate::report::{Statement, YearReport};
+use crate::tax::TaxForms;
 use nanny_domain::{
     DomainError, PayResult, PayRun, WeekInput, YearSummary, calculate, newest_first,
     recompute_year, validate, year_to_date, years_with_runs,
@@ -227,6 +228,13 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
     pub async fn year_report(&self, year: i32) -> Result<YearReport> {
         let all = self.runs.list().await?;
         Ok(YearReport::build(year, &all, &self.profile().await?))
+    }
+
+    /// The year's W-2 and W-3 and what Settings still lacks for them; `None` for a year with
+    /// no runs.
+    pub async fn tax_forms(&self, year: i32) -> Result<Option<TaxForms>> {
+        let all = self.runs.list().await?;
+        Ok(TaxForms::build(year, &all, &self.profile().await?))
     }
 
     pub async fn export(&self) -> Result<Backup> {

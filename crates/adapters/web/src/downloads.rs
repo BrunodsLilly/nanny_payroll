@@ -1,6 +1,6 @@
-//! Downloads: a statement, a year summary and a year of statements as PDF, and a year's pay
-//! runs as CSV, made in the page from the use cases' read models and offered as files. Nothing
-//! is sent anywhere.
+//! Downloads: a statement, a year summary, a year of statements and the year's tax forms as
+//! PDF, and a year's pay runs as CSV, made in the page from the use cases' read models and
+//! offered as files. Nothing is sent anywhere.
 
 use nanny_app::{AppError, Statement};
 use nanny_archive_files::layout::safe;
@@ -36,6 +36,16 @@ pub fn statements_name(year: i32) -> String {
     format!("Pay statements {year}.pdf")
 }
 
+/// `W-2 <year> employee copies.pdf`
+pub fn w2_copies_name(year: i32) -> String {
+    format!("W-2 {year} employee copies.pdf")
+}
+
+/// `W-2 W-3 entry sheet <year>.pdf`
+pub fn w2_entry_sheet_name(year: i32) -> String {
+    format!("W-2 W-3 entry sheet {year}.pdf")
+}
+
 /// `Pay runs <year>.csv`
 pub fn csv_name(year: i32) -> String {
     format!("Pay runs {year}.csv")
@@ -61,6 +71,22 @@ pub async fn year(y: i32) -> Result<(), AppError> {
 pub async fn statements(y: i32) -> Result<(), AppError> {
     let rep = crate::app().year_report(y).await?;
     offer_pdf(&statements_name(y), &nanny_document::statements(&rep));
+    Ok(())
+}
+
+/// The year's W-2 employee copies; a year with no runs offers nothing.
+pub async fn w2_copies(y: i32) -> Result<(), AppError> {
+    if let Some(f) = crate::app().tax_forms(y).await? {
+        offer_pdf(&w2_copies_name(y), &nanny_document::w2_employee_copies(&f));
+    }
+    Ok(())
+}
+
+/// The year's W-2 and W-3 entry sheet; a year with no runs offers nothing.
+pub async fn w2_entry_sheet(y: i32) -> Result<(), AppError> {
+    if let Some(f) = crate::app().tax_forms(y).await? {
+        offer_pdf(&w2_entry_sheet_name(y), &nanny_document::w2_entry_sheet(&f));
+    }
     Ok(())
 }
 

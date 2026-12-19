@@ -81,6 +81,29 @@ the PDF's metadata is its title ("Pay statement 2026-01-09", "2026 summary", "Pa
 2026"), never a name, with no author, dates or random id. It adds about 250 KB to the site's
 WebAssembly. Design and spike results: `docs/designs/2026-12-19-pdf-downloads.md`.
 
+## Tax forms
+
+Not tax advice; check against the official instructions. For each year with pay weeks, the
+Downloads page offers "W-2 for the employee (PDF)" (`W-2 <year> employee copies.pdf`: Copies B, C
+and 2, a substitute form following IRS Publication 1141, plus a page of instructions and, when no
+federal income tax was withheld, the EIC notice) and "W-2 and W-3 entry sheet (PDF)" (`W-2 W-3 entry
+sheet <year>.pdf`: every box as you type it into SSA Business Services Online, W-3 kind of payer
+"Hshld. emp."). The app files nothing: you file Copy A online yourself.
+
+Settings holds what the forms need: the employer's EIN, both addresses, the EDD employer account
+number (box 15) and only the last 4 digits of the employee's SSN (copies show `XXX-XX-` and those
+4; the full number is typed into SSA's site and never stored). These travel in the backup file.
+Anything unset is listed under "Missing for tax forms" and prints as "(not set)".
+
+- Box 12 code TT (qualified overtime): half the hourly rate for each hour worked past 40 in a pay
+  week. Each pay week is treated as one FLSA workweek. California daily overtime alone adds
+  nothing; a live-in employee (a Settings checkbox) gets no TT (FLSA exemption, 29 USC 213(b)(21)).
+- Box 14a: California SDI withheld, labeled `CASDI`. Boxes 15 to 17: CA, the EDD account number,
+  state wages and California income tax.
+
+Expected values and sources: `crates/domain/tests/fixtures/w2_2026.md`; design:
+`docs/designs/2026-12-19-tax-forms.md`.
+
 ## Google Drive copy (optional)
 
 Off unless two things are true: the site was built with a Google OAuth client id

@@ -174,6 +174,7 @@ fn statement_with_empty_names_and_withholding_off() {
             ca_allowances: 2,
             ..PaySettings::default()
         },
+        ..Profile::default()
     };
     let input = WeekInput {
         pay_date: test_support::friday(4),
@@ -383,7 +384,7 @@ mod tax_forms {
         ("12a TT", "$270.75"),
         ("14a Other", "CASDI $781.02"),
         ("15 State", "CA"),
-        ("15 Employer's state ID number", "00000000"),
+        ("15 Employer's state ID number", "000-0000-0"),
         ("16 State wages, tips, etc.", "$60,078.00"),
         ("17 State income tax", "$1,820.18"),
     ];
@@ -689,6 +690,19 @@ mod tax_forms {
         }
     }
 
+    // Review P3: the Code TT instruction only when box 12 is printed.
+    #[test]
+    fn no_code_tt_instruction_when_tt_is_zero() {
+        let p = Profile {
+            employee_lives_in: true,
+            ..test_support::tax_profile()
+        };
+        let doc = w2_employee_copies(&test_support::tax_forms_for(&p));
+        let t = page_text(pages(&doc)[3]);
+        assert!(t.contains("CASDI"), "{t}");
+        assert!(!t.contains("Code TT"), "{t}");
+    }
+
     #[test]
     fn missing_identity_shows_not_set() {
         let forms = test_support::tax_forms_for(&without_identity());
@@ -763,7 +777,7 @@ mod tax_forms {
             ("12a Amount", "270.75"),
             ("14a Other", "CASDI 781.02"),
             ("15 State", "CA"),
-            ("15 Employer's state ID number", "00000000"),
+            ("15 Employer's state ID number", "000-0000-0"),
             ("16 State wages, tips, etc.", "60078.00"),
             ("17 State income tax", "1820.18"),
         ] {
@@ -801,7 +815,7 @@ mod tax_forms {
             ("5 Medicare wages and tips", "60078.00"),
             ("6 Medicare tax withheld", "871.14"),
             ("15 State", "CA"),
-            ("15 Employer's state ID number", "00000000"),
+            ("15 Employer's state ID number", "000-0000-0"),
             ("16 State wages, tips, etc.", "60078.00"),
             ("17 State income tax", "1820.18"),
         ] {

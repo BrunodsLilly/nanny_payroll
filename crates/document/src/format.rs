@@ -28,6 +28,13 @@ pub fn signed(c: Cents) -> String {
     }
 }
 
+/// An amount as SSA's W-2 Online takes it: no dollar sign or commas, "60078.00".
+pub fn plain(c: Cents) -> String {
+    let sign = if c.0 < 0 { "-" } else { "" };
+    let a = c.0.unsigned_abs();
+    format!("{sign}{}.{:02}", a / 100, a % 100)
+}
+
 /// A deduction, with a minus sign (U+2212).
 pub fn minus(c: Cents) -> String {
     format!("−{c}")

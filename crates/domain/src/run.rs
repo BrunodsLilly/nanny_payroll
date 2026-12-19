@@ -38,6 +38,14 @@ impl fmt::Display for DomainError {
 
 impl std::error::Error for DomainError {}
 
+impl PayRun {
+    /// This week's FLSA overtime premium (code TT), from the hours worked and the rate it was
+    /// paid at: never from the stored result, which runs saved before TT existed lack.
+    pub fn flsa_overtime_premium(&self) -> Cents {
+        crate::pay::flsa_overtime_premium(self.input.hours, self.settings.hourly_rate)
+    }
+}
+
 /// Check a week before it is calculated or stored.
 pub fn validate(input: &WeekInput, settings: &PaySettings) -> Result<TaxTable, DomainError> {
     let year = input.pay_date.year;

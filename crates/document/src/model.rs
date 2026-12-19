@@ -11,6 +11,8 @@ pub enum Kind {
     Year,
     /// Every pay statement of a year, one after another.
     Statements,
+    /// A year-end tax form: the W-2 employee copies or the W-2 and W-3 entry sheet.
+    TaxForm,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

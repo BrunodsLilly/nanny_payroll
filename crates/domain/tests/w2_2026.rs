@@ -302,3 +302,21 @@ fn w3_adds_up_several_w2s() {
     assert_eq!(w3.box1_wages, Cents(2 * 6_007_800));
     assert_eq!(w3.box17_state_income_tax, Cents(2 * 182_018));
 }
+
+#[test]
+fn year_tt_counts_only_worked_hours_over_forty_not_sick_hours() {
+    // 40 h worked + 8 sick: no TT. 42 h worked + 8 sick: 2 h x $14.25.
+    let mut runs: Vec<PayRun> = [("2026-05-01", 4000, 800), ("2026-05-08", 4200, 800)]
+        .iter()
+        .map(|(d, h, sick)| PayRun {
+            id: (*d).into(),
+            input: input(Date::parse(d).unwrap(), *h, 0, *sick),
+            settings: settings(),
+            result: PayResult::default(),
+        })
+        .collect();
+    recompute_year(&mut runs, 2026).unwrap();
+    let s = YearSummary::build(2026, &runs);
+    assert_eq!(s.year_total.flsa_overtime_premium, Cents(2850));
+    assert_eq!(s.w2().box12_tt_qualified_overtime, Cents(2850));
+}

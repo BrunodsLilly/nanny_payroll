@@ -21,6 +21,7 @@ fn profile() -> Profile {
             hourly_rate: Cents(2500),
             ..PaySettings::default()
         },
+        ..Profile::default()
     }
 }
 
