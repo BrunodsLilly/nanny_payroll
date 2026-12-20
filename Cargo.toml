@@ -20,6 +20,8 @@ members = [
     # Driving adapters.
     "crates/adapters/web",
     "crates/adapters/cli",
+    # Repository checks (`cargo xtask deps`), not a default member.
+    "xtask",
 ]
 default-members = [
     "crates/core",

@@ -11,6 +11,10 @@ nanny_domain = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[features]
+# The contract suites in `ports::contract`, for adapters' tests.
+contract = []
+
 [dev-dependencies]
 nanny_store_memory = { workspace = true }
 pollster = "0.4"

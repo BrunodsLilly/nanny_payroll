@@ -7,11 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-nanny_archive_files = { workspace = true }
+nanny_app = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11"
 percent-encoding = "2"
 
 [dev-dependencies]
+nanny_app = { workspace = true, features = ["contract"] }
 pollster = "0.4"

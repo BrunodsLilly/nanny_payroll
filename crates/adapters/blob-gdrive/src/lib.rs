@@ -18,7 +18,7 @@ mod drive;
 pub mod memory;
 
 use drive::{Found, Meta};
-use nanny_archive_files::{BlobError, BlobStore};
+use nanny_app::{BlobError, BlobStore};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::cell::{Cell, RefCell};

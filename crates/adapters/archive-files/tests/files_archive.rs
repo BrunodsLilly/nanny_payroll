@@ -1,7 +1,7 @@
 //! `FilesArchive` driven by the real use cases, over the in-memory blob store.
 
-use nanny_app::{Payroll, Profile, csv};
-use nanny_archive_files::{BlobError, BlobStore, FilesArchive};
+use nanny_app::{BlobError, BlobStore, Payroll, Profile, csv};
+use nanny_archive_files::FilesArchive;
 use nanny_blob_memory::{MemoryBlobs, Write};
 use nanny_document::{DocumentRenderer, Rendered};
 use nanny_domain::{Cents, Date, Hours, PaySettings, WeekInput};

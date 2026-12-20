@@ -1,0 +1,11 @@
+[package]
+name = "xtask"
+description = "Repository checks: `cargo xtask deps` keeps the crate graph to the ports-and-adapters rules."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+cargo_metadata = "0.23"

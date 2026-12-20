@@ -7,4 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-nanny_archive_files = { workspace = true }
+nanny_app = { workspace = true }
+
+[dev-dependencies]
+nanny_app = { workspace = true, features = ["contract"] }
+pollster = "0.4"
