@@ -114,3 +114,15 @@ Deploying (owner runs preview and up), GitHub Actions deploy role, passkeys, cus
 - Open risk, told to the owner: every `*.github.io` project site of one account shares a browser
   origin, so another of the owner's Pages sites could read the keys from IndexedDB. A custom domain
   for this app removes it; until then, keep only trusted code on the other Pages sites.
+
+## As built (Dec 20)
+- Her space holds `years` (the list of years, from the backup), `index/<year>` and `mine/<run id>`
+  rather than one `index`, so a year's index is rewritten only when that year changes.
+- `nanny_http` now holds the `HttpClient` and `Sleep` ports; the Drive store re-exports them.
+- `ApiStore` runs one flush at a time; a second call returns at once and the running flush picks
+  up what was queued meanwhile.
+- The Lambda builds for arm64 with `cargo lambda build --release --arm64 --output-format zip`
+  (about 2.7 MB zipped). Nothing has been deployed.
+- Browser test `e2e/cloud.test.mjs` (stubbed API and Cognito): set-up and recovery-code
+  confirmation, ciphertext-only objects, her link and page, PDF without the note, her browser
+  reading only her space, key replacement, restore in a new browser with the code.
