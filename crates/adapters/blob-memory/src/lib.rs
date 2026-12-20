@@ -4,7 +4,7 @@
 //! changes nothing; the log records it as unchanged, so tests can tell which files a change
 //! actually rewrote.
 
-use nanny_archive_files::{BlobError, BlobStore};
+use nanny_app::{BlobError, BlobStore};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;

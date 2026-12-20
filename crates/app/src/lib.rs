@@ -11,7 +11,8 @@ pub mod tax;
 
 pub use backup::Backup;
 pub use ports::{
-    Archive, ArchiveError, Clock, IdGenerator, NoArchive, PayRunStore, SettingsStore, StoreError,
+    Archive, ArchiveError, BlobError, BlobStore, Clock, IdGenerator, NoArchive, PayRunStore,
+    SettingsStore, StoreError,
 };
 pub use profile::Profile;
 pub use report::{Statement, YearReport};

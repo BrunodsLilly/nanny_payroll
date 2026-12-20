@@ -2,7 +2,7 @@
 
 mod support;
 
-use nanny_archive_files::BlobStore;
+use nanny_app::BlobStore;
 use nanny_blob_gdrive::memory::{MemoryState, NoSleep};
 use nanny_blob_gdrive::{GDriveStore, Method, ROOT_NAME, Status};
 use pollster::block_on;

@@ -56,6 +56,40 @@ impl fmt::Display for ArchiveError {
 
 impl std::error::Error for ArchiveError {}
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlobError(pub String);
+
+impl fmt::Display for BlobError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BlobError {}
+
+impl From<BlobError> for ArchiveError {
+    fn from(e: BlobError) -> Self {
+        ArchiveError(e.0)
+    }
+}
+
+/// Port: somewhere to keep named files. `key` is a stable logical id that never changes for the
+/// same thing; `name` is a `/`-separated path under the store's folder and may change (a run
+/// whose pay date was edited keeps its key and gets a new name). Writing the same key again
+/// replaces the file, name included. Implementations may skip bytes they already hold.
+#[allow(async_fn_in_trait)]
+pub trait BlobStore {
+    async fn put(&self, key: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<(), BlobError>;
+    /// Removing a key that was never written is not an error.
+    async fn remove(&self, key: &str) -> Result<(), BlobError>;
+    /// False while the store keeps nothing (Drive off), so the archive skips rendering files
+    /// that would be dropped. Whoever turns it on syncs the whole archive; that sync only
+    /// writes, so removals skipped while inactive are not replayed.
+    fn is_active(&self) -> bool {
+        true
+    }
+}
+
 /// A readable copy of the payroll kept outside the store of record (for example, files in the
 /// owner's cloud drive). The use cases call it after each change and ignore its errors: an
 /// archive that fails never fails payroll. Adapters keep track of what they could not write.
@@ -92,3 +126,6 @@ impl Archive for NoArchive {
         Ok(())
     }
 }
+
+#[cfg(feature = "contract")]
+pub mod contract;

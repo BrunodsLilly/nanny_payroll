@@ -18,43 +18,8 @@
 //! | `year/<year>/summary-pdf` | `<year>/Year summary <year>.pdf` |
 //! | `year/<year>/csv` | `<year>/Pay runs <year>.csv` |
 
-use nanny_app::{Archive, ArchiveError, Backup, Statement, YearReport};
+use nanny_app::{Archive, ArchiveError, Backup, BlobError, BlobStore, Statement, YearReport};
 use nanny_document::{Document, DocumentRenderer};
-use std::fmt;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BlobError(pub String);
-
-impl fmt::Display for BlobError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for BlobError {}
-
-impl From<BlobError> for ArchiveError {
-    fn from(e: BlobError) -> Self {
-        ArchiveError(e.0)
-    }
-}
-
-/// Port: somewhere to keep named files. `key` is a stable logical id that never changes for the
-/// same thing; `name` is a `/`-separated path under the store's folder and may change (a run
-/// whose pay date was edited keeps its key and gets a new name). Writing the same key again
-/// replaces the file, name included. Implementations may skip bytes they already hold.
-#[allow(async_fn_in_trait)]
-pub trait BlobStore {
-    async fn put(&self, key: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<(), BlobError>;
-    /// Removing a key that was never written is not an error.
-    async fn remove(&self, key: &str) -> Result<(), BlobError>;
-    /// False while the store keeps nothing (Drive off), so the archive skips rendering files
-    /// that would be dropped. Whoever turns it on syncs the whole archive; that sync only
-    /// writes, so removals skipped while inactive are not replayed.
-    fn is_active(&self) -> bool {
-        true
-    }
-}
 
 pub const JSON: &str = "application/json";
 pub const CSV: &str = "text/csv";

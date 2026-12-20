@@ -748,7 +748,7 @@ dependencies = [
 name = "nanny_blob_gdrive"
 version = "0.1.0"
 dependencies = [
- "nanny_archive_files",
+ "nanny_app",
  "percent-encoding",
  "pollster",
  "serde",
@@ -760,7 +760,8 @@ dependencies = [
 name = "nanny_blob_memory"
 version = "0.1.0"
 dependencies = [
- "nanny_archive_files",
+ "nanny_app",
+ "pollster",
 ]
 
 [[package]]

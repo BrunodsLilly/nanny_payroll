@@ -18,7 +18,7 @@ pub mod view;
 
 use browser::{FetchClient, IdbState, ON_KEY, SYNC_KEY, TimeoutSleep};
 use maud::{Html, html};
-use nanny_archive_files::{BlobError, BlobStore};
+use nanny_app::{BlobError, BlobStore};
 use nanny_blob_gdrive::GDriveStore;
 use nanny_store_indexeddb::IndexedDbStore;
 use std::cell::{Cell, RefCell};
