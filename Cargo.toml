@@ -18,7 +18,10 @@ members = [
     "crates/adapters/blob-memory",
     "crates/adapters/blob-gdrive",
     "crates/adapters/render-pdf",
+    "crates/adapters/object-s3",
     # Driving adapters.
+    "crates/adapters/api-lambda",
+    "crates/adapters/api-server",
     "crates/adapters/web",
     "crates/adapters/cli",
 ]
@@ -36,6 +39,7 @@ default-members = [
     "crates/adapters/blob-memory",
     "crates/adapters/blob-gdrive",
     "crates/adapters/render-pdf",
+    "crates/adapters/api-server",
     "crates/adapters/cli",
 ]
 
@@ -58,6 +62,7 @@ nanny_render_pdf = { path = "crates/adapters/render-pdf" }
 nanny_archive_files = { path = "crates/adapters/archive-files" }
 nanny_blob_memory = { path = "crates/adapters/blob-memory" }
 nanny_blob_gdrive = { path = "crates/adapters/blob-gdrive" }
+nanny_api_server = { path = "crates/adapters/api-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 maud = "0.28"

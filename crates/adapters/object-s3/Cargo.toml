@@ -1,0 +1,11 @@
+[package]
+name = "nanny_object_s3"
+description = "Driven adapter: the API's ObjectStore on an S3 bucket, one object per (space, id) under `<space>/<id>`."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nanny_api_server = { workspace = true }
+aws-sdk-s3 = { version = "1", features = ["behavior-version-latest"] }
