@@ -1,0 +1,6 @@
+name: nanny-payroll
+runtime:
+  name: nodejs
+  options:
+    typescript: true
+description: Encrypted cloud copy for the nanny payroll app (ciphertext only; keys stay in browsers).

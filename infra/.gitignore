@@ -1,0 +1,4 @@
+node_modules/
+bin/
+# Stack settings hold the users' emails (as secrets) and the state's KMS key: never commit them.
+Pulumi.*.yaml

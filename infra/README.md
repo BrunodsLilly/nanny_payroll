@@ -1,0 +1,78 @@
+# infra: the encrypted cloud copy on AWS
+
+Pulumi (TypeScript) for: a private S3 bucket of ciphertext, the Rust Lambda
+(`crates/adapters/api-lambda`), an HTTP API with a Cognito JWT authorizer, and the Cognito user
+pool (admin-created users, authenticator-app MFA, groups `writer` and `reader`).
+
+AWS never holds a key: the browser seals every file (AES-256-GCM) and stores it under an HMAC id.
+The design and its review are in `docs/designs/2026-12-20-aws-encrypted-sync.md`.
+
+Nothing here runs by itself. You run every command below on your own machine, signed in with your
+own SSO profile. Nothing in this folder holds an account id, an email or a key; your emails go in
+as stack secrets, and `Pulumi.*.yaml` is git-ignored.
+
+## Once: tools and sign-in
+
+```sh
+brew install pulumi awscli cargo-lambda   # or: pip install cargo-lambda
+rustup target add aarch64-unknown-linux-gnu
+export AWS_PROFILE=nanny AWS_REGION=us-west-2
+aws sso login
+aws sts get-caller-identity               # shows your account and role: you are in
+```
+
+## Once: where Pulumi keeps its state
+
+State goes in an S3 bucket of yours and stack secrets are encrypted with a KMS key of yours, so no
+third party holds either. Pick a bucket name nobody else has (for example with a random suffix):
+
+```sh
+STATE=nanny-payroll-pulumi-state-$(openssl rand -hex 4)
+aws s3api create-bucket --bucket "$STATE" --create-bucket-configuration LocationConstraint=us-west-2
+aws s3api put-public-access-block --bucket "$STATE" --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-versioning --bucket "$STATE" --versioning-configuration Status=Enabled
+KEY=$(aws kms create-key --description "nanny payroll pulumi secrets" --query KeyMetadata.KeyId --output text)
+aws kms create-alias --alias-name alias/nanny-payroll-pulumi --target-key-id "$KEY"
+
+pulumi login "s3://$STATE"
+cd infra && npm ci
+pulumi stack init prod --secrets-provider="awskms://alias/nanny-payroll-pulumi?region=us-west-2"
+```
+
+## Once: settings
+
+```sh
+pulumi config set cognitoDomainPrefix nanny-payroll-$(openssl rand -hex 3)
+pulumi config set --secret ownerEmail      # it asks for the value; nothing lands in shell history
+pulumi config set --secret nannyEmail      # optional until she is ready
+```
+
+`siteOrigin` and `siteUrl` default to `https://brunodslilly.github.io` and
+`https://brunodslilly.github.io/nanny_payroll/`.
+
+## Each deploy
+
+```sh
+# from the repo root: the Lambda, for arm64
+cargo lambda build --release --arm64 --output-format zip -p nanny_api_lambda
+cd infra
+npm test             # type check and the mock run (no AWS)
+pulumi preview       # read it: what will be created, changed, deleted
+pulumi up            # only after the preview looks right
+pulumi stack output  # apiUrl, cognitoDomain, cognitoClientId: none of them secret
+```
+
+Then give the site build those three outputs as repository variables (Settings, Secrets and
+variables, Actions, Variables): `NANNY_API_URL`, `NANNY_COGNITO_DOMAIN`,
+`NANNY_COGNITO_CLIENT_ID`. The next Pages deploy shows "Cloud copy" in Settings.
+
+Cognito emails each user a temporary password. At first sign-in they set a password and add an
+authenticator app.
+
+## Costs and undo
+
+At this size: S3, Lambda and API Gateway stay within cents a month; Cognito Essentials is free
+for the first 10,000 monthly users. The user pool has deletion protection; to remove everything,
+set `deletionProtection` to `INACTIVE`, `pulumi up`, then `pulumi destroy`. The data bucket keeps
+earlier versions of each file for 90 days.
