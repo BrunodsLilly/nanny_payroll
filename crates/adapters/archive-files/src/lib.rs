@@ -18,6 +18,15 @@
 //! | `year/<year>/summary-pdf` | `<year>/Year summary <year>.pdf` |
 //! | `year/<year>/csv` | `<year>/Pay runs <year>.csv` |
 
+mod encrypted;
+mod nanny;
+
+pub use encrypted::{EncryptingBlobs, SEALED, open_file};
+pub use nanny::{
+    NannyArchive, NannyEntry, NannyIndex, NannyYears, YEARS_KEY, YEARS_NAME, index_key, index_name,
+    statement_key as nanny_statement_key,
+};
+
 use nanny_app::{Archive, ArchiveError, Backup, Statement, YearReport};
 use nanny_document::{Document, DocumentRenderer};
 use std::fmt;

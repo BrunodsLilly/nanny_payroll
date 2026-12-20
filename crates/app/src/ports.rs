@@ -71,6 +71,34 @@ pub trait Archive {
     async fn save_year(&self, report: &YearReport) -> Result<(), ArchiveError>;
 }
 
+/// Two archives as one: every call goes to both, in order; the first failure is reported after
+/// both ran (the owner's archive and the employee's, say).
+impl<A: Archive, B: Archive> Archive for (A, B) {
+    async fn save_backup(&self, backup: &Backup) -> Result<(), ArchiveError> {
+        let a = self.0.save_backup(backup).await;
+        let b = self.1.save_backup(backup).await;
+        a.and(b)
+    }
+
+    async fn save_statement(&self, statement: &Statement) -> Result<(), ArchiveError> {
+        let a = self.0.save_statement(statement).await;
+        let b = self.1.save_statement(statement).await;
+        a.and(b)
+    }
+
+    async fn remove_statement(&self, run_id: &str) -> Result<(), ArchiveError> {
+        let a = self.0.remove_statement(run_id).await;
+        let b = self.1.remove_statement(run_id).await;
+        a.and(b)
+    }
+
+    async fn save_year(&self, report: &YearReport) -> Result<(), ArchiveError> {
+        let a = self.0.save_year(report).await;
+        let b = self.1.save_year(report).await;
+        a.and(b)
+    }
+}
+
 /// No archive: the default, which keeps nothing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoArchive;

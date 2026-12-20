@@ -1,0 +1,184 @@
+//! [`NannyArchive`]: the employee's own view of the payroll, as files for her space. Only what
+//! is hers: her copy of each pay statement (as PDF, without the owner's note or "recorded as
+//! sent"), a small index per year, and the list of years. Never the backup, the employer's
+//! taxes, or the year summaries.
+//!
+//! | key | what |
+//! |---|---|
+//! | `years` | [`NannyYears`] JSON |
+//! | `index/<year>` | [`NannyIndex`] JSON |
+//! | `mine/<run id>` | her statement PDF |
+
+use crate::{BlobError, BlobStore, JSON, layout};
+use nanny_app::{Archive, ArchiveError, Backup, Statement, YearReport};
+use nanny_document::DocumentRenderer;
+use nanny_domain::{Cents, Date, Hours};
+use serde::{Deserialize, Serialize};
+
+pub const YEARS_KEY: &str = "years";
+pub const YEARS_NAME: &str = "years.json";
+
+pub fn index_key(year: i32) -> String {
+    format!("index/{year}")
+}
+
+pub fn index_name(year: i32) -> String {
+    format!("{year}/index.json")
+}
+
+pub fn statement_key(run_id: &str) -> String {
+    format!("mine/{run_id}")
+}
+
+/// The years that have pay runs, newest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NannyYears {
+    pub years: Vec<i32>,
+}
+
+/// One pay statement in her index.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NannyEntry {
+    pub run_id: String,
+    pub pay_date: Date,
+    pub period_start: Date,
+    pub period_end: Date,
+    /// Regular, overtime and paid sick hours.
+    pub hours: Hours,
+    pub gross: Cents,
+    pub withheld: Cents,
+    pub net: Cents,
+    /// The logical key of the statement PDF.
+    pub file: String,
+}
+
+/// A year of her statements, newest first, with the year's totals so far.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NannyIndex {
+    pub year: i32,
+    pub statements: Vec<NannyEntry>,
+    pub hours: Hours,
+    pub gross: Cents,
+    pub withheld: Cents,
+    pub net: Cents,
+    /// Paid sick leave available after the year's last pay run, in hundredths of an hour.
+    pub sick_balance: i64,
+}
+
+impl NannyIndex {
+    pub fn of(report: &YearReport) -> NannyIndex {
+        let mut statements: Vec<NannyEntry> = report
+            .statements
+            .iter()
+            .map(|st| {
+                let r = &st.run.result;
+                let (period_start, period_end) = st.run.input.period();
+                NannyEntry {
+                    run_id: st.run.id.clone(),
+                    pay_date: st.run.input.pay_date,
+                    period_start,
+                    period_end,
+                    hours: Hours(r.regular_hours.0 + r.overtime_hours.0 + r.sick_hours.0),
+                    gross: r.gross,
+                    withheld: r.withheld,
+                    net: r.net,
+                    file: statement_key(&st.run.id),
+                }
+            })
+            .collect();
+        statements.reverse();
+        let t = &report.summary.year_total;
+        NannyIndex {
+            year: report.year(),
+            statements,
+            hours: t.hours,
+            gross: t.gross,
+            withheld: t.withheld,
+            net: t.net,
+            sick_balance: report
+                .statements
+                .last()
+                .map(|st| st.ytd.sick_balance())
+                .unwrap_or(0),
+        }
+    }
+}
+
+/// [`Archive`] of her space: statements through `P` (the PDF renderer) into any [`BlobStore`]
+/// (in the app, an [`crate::EncryptingBlobs`] under her key).
+#[derive(Clone, Debug, Default)]
+pub struct NannyArchive<B, P> {
+    blobs: B,
+    pdf: P,
+}
+
+impl<B, P> NannyArchive<B, P> {
+    pub fn new(blobs: B, pdf: P) -> Self {
+        NannyArchive { blobs, pdf }
+    }
+
+    pub fn blobs(&self) -> &B {
+        &self.blobs
+    }
+}
+
+impl<B: BlobStore, P: DocumentRenderer> NannyArchive<B, P> {
+    async fn put_json(
+        &self,
+        key: &str,
+        name: &str,
+        value: &impl Serialize,
+    ) -> Result<(), BlobError> {
+        let json = serde_json::to_vec(value).expect("index serializes");
+        self.blobs.put(key, name, JSON, &json).await
+    }
+}
+
+impl<B: BlobStore, P: DocumentRenderer> Archive for NannyArchive<B, P> {
+    /// Not the backup itself (that is the owner's): only the list of years, which the backup
+    /// is the one place to see whole.
+    async fn save_backup(&self, backup: &Backup) -> Result<(), ArchiveError> {
+        if !self.blobs.is_active() {
+            return Ok(());
+        }
+        let mut years: Vec<i32> = backup.runs.iter().map(|r| r.input.pay_date.year).collect();
+        years.sort_unstable_by(|a, b| b.cmp(a));
+        years.dedup();
+        Ok(self
+            .put_json(YEARS_KEY, YEARS_NAME, &NannyYears { years })
+            .await?)
+    }
+
+    async fn save_statement(&self, st: &Statement) -> Result<(), ArchiveError> {
+        if !self.blobs.is_active() {
+            return Ok(());
+        }
+        let file = self.pdf.render(&nanny_document::statement_for_employee(st));
+        Ok(self
+            .blobs
+            .put(
+                &statement_key(&st.run.id),
+                &layout::statement_name(&st.run, file.extension),
+                file.mime,
+                &file.bytes,
+            )
+            .await?)
+    }
+
+    async fn remove_statement(&self, run_id: &str) -> Result<(), ArchiveError> {
+        if !self.blobs.is_active() {
+            return Ok(());
+        }
+        Ok(self.blobs.remove(&statement_key(run_id)).await?)
+    }
+
+    async fn save_year(&self, report: &YearReport) -> Result<(), ArchiveError> {
+        if !self.blobs.is_active() {
+            return Ok(());
+        }
+        let y = report.year();
+        Ok(self
+            .put_json(&index_key(y), &index_name(y), &NannyIndex::of(report))
+            .await?)
+    }
+}

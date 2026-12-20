@@ -771,12 +771,15 @@ version = "0.1.0"
 dependencies = [
  "nanny_app",
  "nanny_blob_memory",
+ "nanny_crypto",
  "nanny_document",
  "nanny_domain",
  "nanny_render",
  "nanny_render_pdf",
  "nanny_store_memory",
  "pollster",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

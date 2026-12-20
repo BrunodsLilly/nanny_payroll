@@ -309,7 +309,7 @@ fn statement_and_year_files_unchanged() {
                 "statement/run-0002" => "statement_file_ytd.html",
                 _ => "year_file.html",
             };
-            std::fs::write(format!("{dir}/{name}"), &got).unwrap();
+            std::fs::write(format!("{dir}/{name}"), got).unwrap();
             continue;
         }
         assert_eq!(got, golden, "{key}");
