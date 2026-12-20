@@ -10,6 +10,7 @@ members = [
     "crates/app",
     "crates/document",
     "crates/render",
+    "crates/crypto",
     # Driven adapters.
     "crates/adapters/store-memory",
     "crates/adapters/store-indexeddb",
@@ -29,6 +30,7 @@ default-members = [
     "crates/app",
     "crates/document",
     "crates/render",
+    "crates/crypto",
     "crates/adapters/store-memory",
     "crates/adapters/archive-files",
     "crates/adapters/blob-memory",
@@ -50,6 +52,7 @@ nanny_app = { path = "crates/app" }
 nanny_store_memory = { path = "crates/adapters/store-memory" }
 nanny_store_indexeddb = { path = "crates/adapters/store-indexeddb" }
 nanny_document = { path = "crates/document" }
+nanny_crypto = { path = "crates/crypto" }
 nanny_render = { path = "crates/render" }
 nanny_render_pdf = { path = "crates/adapters/render-pdf" }
 nanny_archive_files = { path = "crates/adapters/archive-files" }
