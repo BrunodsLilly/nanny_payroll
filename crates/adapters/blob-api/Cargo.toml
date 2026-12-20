@@ -1,0 +1,16 @@
+[package]
+name = "nanny_blob_api"
+description = "Driven adapter: a BlobStore (plus get and list) on the encrypted-file API, through the HttpClient port. It accepts only sealed envelopes under opaque ids, so plaintext cannot leave through it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nanny_archive_files = { workspace = true }
+nanny_http = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+pollster = "0.4"

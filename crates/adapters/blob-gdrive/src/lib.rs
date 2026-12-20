@@ -23,7 +23,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fmt;
 
 /// Name of the root folder the app creates in the owner's Drive.
 pub const ROOT_NAME: &str = "Nanny payroll";
@@ -33,66 +32,7 @@ pub const APP_PROPERTY: &str = "nanny_payroll";
 /// 429, 5xx or a network error.
 pub const BACKOFF_MS: [u32; 3] = [1_000, 2_000, 4_000];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Method {
-    Get,
-    Post,
-    Patch,
-    Delete,
-}
-
-impl Method {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Method::Get => "GET",
-            Method::Post => "POST",
-            Method::Patch => "PATCH",
-            Method::Delete => "DELETE",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HttpRequest {
-    pub method: Method,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-impl HttpRequest {
-    /// The first header with this name, ignoring case.
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HttpResponse {
-    pub status: u16,
-    pub body: Vec<u8>,
-}
-
-/// The request did not get a response (offline, DNS, CORS, aborted). Retried like a 5xx.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HttpError(pub String);
-
-impl fmt::Display for HttpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for HttpError {}
-
-/// Port: send one HTTP request. The store adds the `Authorization` header itself.
-#[allow(async_fn_in_trait)]
-pub trait HttpClient {
-    async fn send(&self, req: HttpRequest) -> Result<HttpResponse, HttpError>;
-}
+pub use nanny_http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method, Sleep};
 
 /// Port: keep the [`SyncState`] across page loads (IndexedDB in the browser). A failed save is
 /// the adapter's to report; the store carries on with its in-memory copy.
@@ -100,12 +40,6 @@ pub trait HttpClient {
 pub trait StateStore {
     async fn load(&self) -> Option<SyncState>;
     async fn save(&self, state: &SyncState);
-}
-
-/// Port: wait, for retry backoff.
-#[allow(async_fn_in_trait)]
-pub trait Sleep {
-    async fn sleep(&self, ms: u32);
 }
 
 /// What the store knows about Drive, persisted through [`StateStore`]. Holds ids and hashes

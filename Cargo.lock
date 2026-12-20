@@ -1959,10 +1959,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanny_blob_api"
+version = "0.1.0"
+dependencies = [
+ "nanny_archive_files",
+ "nanny_http",
+ "pollster",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nanny_blob_gdrive"
 version = "0.1.0"
 dependencies = [
  "nanny_archive_files",
+ "nanny_http",
  "percent-encoding",
  "pollster",
  "serde",
@@ -2013,6 +2025,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "nanny_http"
+version = "0.1.0"
 
 [[package]]
 name = "nanny_object_s3"

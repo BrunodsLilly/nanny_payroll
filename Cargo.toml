@@ -11,12 +11,14 @@ members = [
     "crates/document",
     "crates/render",
     "crates/crypto",
+    "crates/http",
     # Driven adapters.
     "crates/adapters/store-memory",
     "crates/adapters/store-indexeddb",
     "crates/adapters/archive-files",
     "crates/adapters/blob-memory",
     "crates/adapters/blob-gdrive",
+    "crates/adapters/blob-api",
     "crates/adapters/render-pdf",
     "crates/adapters/object-s3",
     # Driving adapters.
@@ -34,10 +36,12 @@ default-members = [
     "crates/document",
     "crates/render",
     "crates/crypto",
+    "crates/http",
     "crates/adapters/store-memory",
     "crates/adapters/archive-files",
     "crates/adapters/blob-memory",
     "crates/adapters/blob-gdrive",
+    "crates/adapters/blob-api",
     "crates/adapters/render-pdf",
     "crates/adapters/api-server",
     "crates/adapters/cli",
@@ -57,11 +61,13 @@ nanny_store_memory = { path = "crates/adapters/store-memory" }
 nanny_store_indexeddb = { path = "crates/adapters/store-indexeddb" }
 nanny_document = { path = "crates/document" }
 nanny_crypto = { path = "crates/crypto" }
+nanny_http = { path = "crates/http" }
 nanny_render = { path = "crates/render" }
 nanny_render_pdf = { path = "crates/adapters/render-pdf" }
 nanny_archive_files = { path = "crates/adapters/archive-files" }
 nanny_blob_memory = { path = "crates/adapters/blob-memory" }
 nanny_blob_gdrive = { path = "crates/adapters/blob-gdrive" }
+nanny_blob_api = { path = "crates/adapters/blob-api" }
 nanny_api_server = { path = "crates/adapters/api-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
