@@ -1,0 +1,9 @@
+[package]
+name = "nanny_http"
+description = "The HTTP client and sleep ports that network adapters (Google Drive, the encrypted API) share; the browser implements them with fetch and setTimeout, tests with fakes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
