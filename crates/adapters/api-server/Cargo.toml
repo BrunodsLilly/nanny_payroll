@@ -1,0 +1,20 @@
+[package]
+name = "nanny_api_server"
+description = "Driving adapter: the encrypted-file API as an Axum Router. It stores sealed envelopes per space through an ObjectStore port and learns who calls through an Identify port; it never sees a key or a plaintext byte."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# The header-based Identify, for tests and local mocks only; never in the Lambda binary.
+test-support = []
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["json", "query"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }
