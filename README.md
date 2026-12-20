@@ -4,7 +4,7 @@ Weekly payroll for one household employee in San Diego, California (2026 tax tab
 
 **Start here:** the static web app, live at https://brunodslilly.github.io/nanny_payroll/. It is the payroll core compiled to WebAssembly, runs entirely
 in the browser, and keeps everything in the browser's IndexedDB. Nothing is sent anywhere,
-unless you turn on the optional Google Drive copy (see below).
+unless you turn on the optional Google Drive copy or the encrypted cloud copy (see below).
 Not tax, legal or payroll advice.
 
 ## Architecture (ports and adapters)
@@ -31,6 +31,12 @@ Not tax, legal or payroll advice.
 | `nanny_archive_files` | `crates/adapters/archive-files` | The `Archive` port as files (backup, statements and year summaries as HTML and PDF, CSV) over a `BlobStore` port. |
 | `nanny_blob_memory` | `crates/adapters/blob-memory` | In-memory `BlobStore` (tests). |
 | `nanny_blob_gdrive` | `crates/adapters/blob-gdrive` | `BlobStore` on Google Drive v3 (`drive.file` scope), plain Rust behind HTTP, state and timer ports. |
+| `nanny_crypto` | `crates/crypto` | AES-256-GCM envelopes (`NPE1`), HMAC object ids, the recovery code. Pure Rust, a `Random` port. |
+| `nanny_http` | `crates/http` | The `HttpClient` and `Sleep` ports shared by the network adapters. |
+| `nanny_blob_api` | `crates/adapters/blob-api` | `BlobStore` on the encrypted API: queues sealed files and flushes them; refuses anything not sealed. |
+| `nanny_api_server` | `crates/adapters/api-server` | The API as an Axum router over `ObjectStore` and `Identify` ports. Stores envelopes it cannot open. |
+| `nanny_object_s3` | `crates/adapters/object-s3` | `ObjectStore` on S3. |
+| `nanny_api_lambda` | `crates/adapters/api-lambda` | `bootstrap` for Lambda: router, S3, the JWT claims API Gateway verified. |
 | `nanny_web` | `crates/adapters/web` | The static site: hash routes, Maud views, delegated events. |
 | `nanny_cli` | `crates/adapters/cli` | `nanny` binary; its file store reads and writes the web app's backup format. |
 
@@ -144,6 +150,30 @@ Setting it up (once, in Google Cloud Console, no billing needed):
 
 Design and review: `docs/designs/2026-12-19-google-drive-archive.md`.
 
+## Encrypted cloud copy (optional, your own AWS)
+
+Off unless the site was built with `NANNY_API_URL`, `NANNY_COGNITO_DOMAIN` and
+`NANNY_COGNITO_CLIENT_ID` (the outputs of `infra/`), and the owner signs in on the Settings page.
+It does two things: keeps an encrypted copy of the whole payroll (to restore in a new browser),
+and lets the employee read and download her own pay statements on her phone.
+
+- Every file is sealed in the browser (AES-256-GCM) and stored under an HMAC id, so AWS holds no
+  names, dates or amounts, and no key. Two spaces: `owner` (everything, including the backup) and
+  `nanny` (her copy of each statement, without the owner's note, plus a small index).
+- Two keys, both random: the owner's (also printed as a recovery code, 14 groups of 4) and hers.
+  Her key reaches her phone once, in the fragment of a link the owner shows as a QR code; the page
+  takes it out of the address bar at once. "Replace her key" deletes her space and writes it again
+  under a new key.
+- Sign-in is Cognito managed login (admin-created users, authenticator-app MFA), authorization
+  code with PKCE. The access token stays in memory, the refresh token in this tab's
+  sessionStorage. The API (API Gateway JWT authorizer, then a Rust Lambda) lets group `writer`
+  read and write both spaces and group `reader` read `nanny` only.
+- Every `*.github.io` project site of one account shares one browser origin, so another Pages site
+  of the same account could read the keys in IndexedDB. Keep only trusted code there, or give this
+  app its own domain.
+
+Deploying it: `infra/README.md`. Design and review: `docs/designs/2026-12-20-aws-encrypted-sync.md`.
+
 ## Tax model
 
 Weekly. Overtime 1.5x for hours past 9 in a day and past 40 in the week (hours counted once).
@@ -160,11 +190,14 @@ calculator's formula on 50,000 random weeks (to the cent).
 ## Checks
 
 ```bash
-cargo fmt --check -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_render_pdf -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli -p nanny_store_indexeddb -p nanny_web
-cargo clippy -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_render_pdf -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli --all-targets -- -D warnings
-cargo clippy -p nanny_web -p nanny_store_indexeddb -p nanny_document -p nanny_render_pdf --target wasm32-unknown-unknown -- -D warnings
+# the exact package lists are in .github/workflows/site.yml
+cargo fmt --check -p nanny_domain -p nanny_app ... -p nanny_api_lambda
+cargo clippy -p nanny_domain ... -p nanny_api_lambda --all-targets --all-features -- -D warnings
+cargo clippy -p nanny_web ... --target wasm32-unknown-unknown -- -D warnings
 cargo test
+cargo test -p nanny_object_s3 -p nanny_api_lambda
 cargo test -p nanny_web --lib
+(cd infra && npm ci && npm test)   # Pulumi program under mocks, no AWS
 node scripts/parity/check.mjs
 ./scripts/build-site.sh
 OUT=site-off NANNY_GDRIVE_CLIENT_ID= ./scripts/build-site.sh
@@ -173,6 +206,7 @@ cd e2e && npm install && npx playwright install chromium   # Node 22.13 or later
 SITE=site-off node site.test.mjs   # Drive off: downloads (PDF text read back), no request leaves the site
 node site.test.mjs
 node drive.test.mjs     # Drive on, against stubbed Google hosts (no real Google calls)
+node cloud.test.mjs     # cloud copy, against a stubbed API and Cognito (needs the site-cloud build in the workflow)
 ```
 
 ## CLI on the same core

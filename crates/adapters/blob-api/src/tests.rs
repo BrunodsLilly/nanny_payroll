@@ -231,6 +231,19 @@ fn get_and_list_follow_pages() {
 }
 
 #[test]
+fn a_second_flush_while_one_runs_sends_nothing() {
+    let fake = Fake::default();
+    let (s, _, _) = store(&fake);
+    block_on(s.put(A, A, "", &env(1))).unwrap();
+    s.flushing.set(true);
+    assert_eq!(block_on(s.flush()), Ok(0));
+    assert!(fake.log.borrow().is_empty());
+    s.flushing.set(false);
+    assert_eq!(block_on(s.flush()), Ok(1));
+    assert!(!s.is_flushing());
+}
+
+#[test]
 fn inactive_while_signed_out() {
     let fake = Fake::default();
     let (s, _, _) = store(&fake);

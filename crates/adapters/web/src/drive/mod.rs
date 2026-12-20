@@ -13,7 +13,7 @@
 //! (and its pending set in IndexedDB) and a flush is started in the background, so payroll never
 //! waits on the network.
 
-mod browser;
+pub(crate) mod browser;
 pub mod view;
 
 use browser::{FetchClient, IdbState, ON_KEY, SYNC_KEY, TimeoutSleep};

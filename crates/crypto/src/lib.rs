@@ -262,7 +262,8 @@ fn hex(b: &[u8]) -> String {
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-fn b64url(bytes: &[u8]) -> String {
+/// Base64url without padding (RFC 4648 §5), as PKCE and JWTs use.
+pub fn b64url(bytes: &[u8]) -> String {
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
         let n = chunk.iter().fold(0u32, |a, &b| (a << 8) | u32::from(b)) << (8 * (3 - chunk.len()));
@@ -273,7 +274,8 @@ fn b64url(bytes: &[u8]) -> String {
     out
 }
 
-fn unb64url(s: &str) -> Option<Vec<u8>> {
+/// Decode [`b64url`] text (no padding); `None` on anything else.
+pub fn unb64url(s: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let (mut acc, mut bits) = (0u32, 0u32);
     for c in s.bytes() {
