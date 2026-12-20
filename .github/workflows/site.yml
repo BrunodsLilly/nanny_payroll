@@ -25,13 +25,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Legacy crates (core, cli, server) are left as they were; checks cover the new crates.
       - name: Format
-        run: cargo fmt --check -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_render_pdf -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli -p nanny_store_indexeddb -p nanny_web
+        run: cargo fmt --check -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_render_pdf -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli -p nanny_store_indexeddb -p nanny_web -p nanny_crypto -p nanny_http -p nanny_blob_api -p nanny_api_server -p nanny_object_s3 -p nanny_api_lambda
       - name: Lint (host crates)
-        run: cargo clippy -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_render_pdf -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli --all-targets -- -D warnings
+        run: cargo clippy -p nanny_domain -p nanny_app -p nanny_document -p nanny_render -p nanny_render_pdf -p nanny_store_memory -p nanny_archive_files -p nanny_blob_memory -p nanny_blob_gdrive -p nanny_cli -p nanny_crypto -p nanny_http -p nanny_blob_api -p nanny_api_server -p nanny_object_s3 -p nanny_api_lambda --all-targets --all-features -- -D warnings
       - name: Lint (browser crates)
-        run: cargo clippy -p nanny_web -p nanny_store_indexeddb -p nanny_document -p nanny_render_pdf --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy -p nanny_web -p nanny_store_indexeddb -p nanny_document -p nanny_render_pdf -p nanny_crypto -p nanny_blob_api -p nanny_http --target wasm32-unknown-unknown -- -D warnings
       - name: Test
         run: cargo test
+      - name: Test the AWS adapters (outside the default members; they pull in the AWS SDK)
+        run: cargo test -p nanny_object_s3 -p nanny_api_lambda
       - name: Test web views (native; statement and year HTML unchanged)
         run: cargo test -p nanny_web --lib
       - uses: actions/setup-node@v4
@@ -44,13 +46,19 @@ jobs:
       - name: Build site
         # The deployed build. Google Drive is offered only when this repository variable holds an
         # OAuth client id; empty or unset builds the site without it.
+        # Likewise the encrypted AWS copy, only when all three variables are set (infra/README.md).
         env:
           NANNY_GDRIVE_CLIENT_ID: ${{ vars.NANNY_GDRIVE_CLIENT_ID }}
+          NANNY_API_URL: ${{ vars.NANNY_API_URL }}
+          NANNY_COGNITO_DOMAIN: ${{ vars.NANNY_COGNITO_DOMAIN }}
+          NANNY_COGNITO_CLIENT_ID: ${{ vars.NANNY_COGNITO_CLIENT_ID }}
         run: ./scripts/build-site.sh
-      - name: Build test sites (Drive off; Drive with a fake client id)
+      - name: Build test sites (all off; Drive with a fake client id; the cloud with fake hosts)
         run: |
-          OUT=site-off NANNY_GDRIVE_CLIENT_ID= ./scripts/build-site.sh
-          OUT=site-drive NANNY_GDRIVE_CLIENT_ID=test-client-id.apps.googleusercontent.com ./scripts/build-site.sh
+          OUT=site-off NANNY_GDRIVE_CLIENT_ID= NANNY_API_URL= ./scripts/build-site.sh
+          OUT=site-drive NANNY_GDRIVE_CLIENT_ID=test-client-id.apps.googleusercontent.com NANNY_API_URL= ./scripts/build-site.sh
+          OUT=site-cloud NANNY_GDRIVE_CLIENT_ID= NANNY_API_URL=https://api.test.example \
+            NANNY_COGNITO_DOMAIN=https://auth.test.example NANNY_COGNITO_CLIENT_ID=test-client ./scripts/build-site.sh
       - name: Browser test
         working-directory: e2e
         run: |
@@ -59,6 +67,12 @@ jobs:
           SITE=site-off node site.test.mjs
           node site.test.mjs
           node drive.test.mjs
+          node cloud.test.mjs
+      - name: Infra (type check and a run under Pulumi mocks; no AWS)
+        working-directory: infra
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:

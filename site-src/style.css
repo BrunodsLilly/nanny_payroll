@@ -52,3 +52,7 @@ pre { background: #f2efe8; padding: .6rem; border-radius: 6px; overflow-x: auto;
   .no-print, header, footer, #flash { display: none !important; }
   .card { border: none; padding: 0; }
 }
+
+/* Cloud copy: her QR code and the recovery code. */
+.qr svg { display: block; width: min(100%, 280px); height: auto; margin: 0 auto; background: #fff; }
+p.code code { font-size: 1.1rem; letter-spacing: 0.05em; word-break: break-all; }

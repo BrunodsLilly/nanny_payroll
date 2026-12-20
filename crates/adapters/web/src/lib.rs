@@ -2,19 +2,22 @@
 //! `#app`; one delegated listener per event type turns form submits and clicks into use-case
 //! calls. Storage is the IndexedDB adapter; the clock and ids come from the browser. The
 //! archive is the optional Google Drive copy (see [`drive`]), off unless a client id is built
-//! in and the owner connects. PDFs (for downloads and the Drive copy) come from
+//! in and the owner connects; and the optional encrypted cloud copy on the owner's AWS (see
+//! [`cloud`]), off unless its API and sign-in are built in. PDFs (for downloads and the Drive copy) come from
 //! `nanny_render_pdf`, inside this same WebAssembly module.
 
+mod cloud;
 mod downloads;
 mod drive;
 mod forms;
 mod platform;
 mod views;
 
+use cloud::{CloudBlobs, Space};
 use drive::{Drive, DriveBlobs};
 use maud::Html;
 use nanny_app::{AppError, Payroll};
-use nanny_archive_files::FilesArchive;
+use nanny_archive_files::{FilesArchive, NannyArchive};
 use nanny_domain::{WeekInput, years_with_runs};
 use nanny_render::HtmlRenderer;
 use nanny_render_pdf::PdfRenderer;
@@ -32,7 +35,13 @@ type App = Payroll<
     IndexedDbStore,
     BrowserClock,
     BrowserIds,
-    FilesArchive<DriveBlobs, HtmlRenderer, PdfRenderer>,
+    (
+        FilesArchive<DriveBlobs, HtmlRenderer, PdfRenderer>,
+        (
+            FilesArchive<CloudBlobs, HtmlRenderer, PdfRenderer>,
+            NannyArchive<CloudBlobs, PdfRenderer>,
+        ),
+    ),
 >;
 
 thread_local! {
@@ -47,6 +56,9 @@ fn app() -> Rc<App> {
 pub fn start() {
     // An answer from Google's sign-in leaves the URL before anything else reads it.
     let oauth = drive::client_id().and_then(|_| drive::take_oauth_answer());
+    // So do Cognito's answer and the key in her link.
+    let code = cloud::config().and_then(|_| cloud::take_code_answer());
+    let her_key = cloud::config().and_then(|_| cloud::take_key_link());
     spawn_local(async move {
         match IndexedDbStore::open().await {
             Ok(store) => {
@@ -54,10 +66,34 @@ pub fn start() {
                     Some(id) => Some(Drive::open(id, store.clone()).await),
                     None => None,
                 };
-                let archive = FilesArchive::new(
-                    DriveBlobs(drive.clone()),
-                    HtmlRenderer,
-                    downloads::pdf_renderer(),
+                let cloud = match cloud::config() {
+                    Some(cfg) => Some(cloud::Cloud::open(cfg, store.clone()).await),
+                    None => None,
+                };
+                let mut key_problem = None;
+                if let (Some(c), Some(k)) = (&cloud, her_key) {
+                    key_problem = match k {
+                        Some(k) => c.take_her_key(k).await.err(),
+                        None => Some("That link is damaged. Ask for a new one.".to_string()),
+                    };
+                }
+                let archive = (
+                    FilesArchive::new(
+                        DriveBlobs(drive.clone()),
+                        HtmlRenderer,
+                        downloads::pdf_renderer(),
+                    ),
+                    (
+                        FilesArchive::new(
+                            CloudBlobs(cloud.clone(), Space::Owner),
+                            HtmlRenderer,
+                            downloads::pdf_renderer(),
+                        ),
+                        NannyArchive::new(
+                            CloudBlobs(cloud.clone(), Space::Nanny),
+                            downloads::pdf_renderer(),
+                        ),
+                    ),
                 );
                 let app = Payroll::new(store.clone(), store, BrowserClock, BrowserIds)
                     .with_archive(archive);
@@ -65,8 +101,14 @@ pub fn start() {
                 platform::request_persistent_storage();
                 listen();
                 route().await;
+                if let Some(e) = key_problem {
+                    flash_error(&e);
+                }
                 if let (Some(d), Some(answer)) = (drive, oauth) {
                     d.finish_sign_in(answer).await;
+                }
+                if let (Some(c), Some(answer)) = (cloud, code) {
+                    c.finish_sign_in(answer).await;
                 }
             }
             Err(e) => set_html(
@@ -103,6 +145,8 @@ fn listen() {
             match kind.as_str() {
                 "run" => save_run(&form).await,
                 "settings" => save_settings(&form).await,
+                "cloud-recover" => cloud_recover(&form).await,
+                "cloud-confirm" => cloud_confirm(&form).await,
                 _ => {}
             }
         });
@@ -141,6 +185,10 @@ fn listen() {
                 ("download-csv", Some(y)) => downloads::csv(y).await,
                 ("download-w2-pdf", Some(y)) => downloads::w2_copies(y).await,
                 ("download-w2-entry-pdf", Some(y)) => downloads::w2_entry_sheet(y).await,
+                ("mine-pdf", _) => match cloud::cloud() {
+                    Some(c) => c.download_hers(&id).await.map_err(AppError::BadFile),
+                    None => Ok(()),
+                },
                 _ => Ok(()),
             };
             if let Err(e) = done {
@@ -160,6 +208,39 @@ fn listen() {
                 "drive-sync" => {
                     if let Some(d) = drive::drive() {
                         d.sync(true).await;
+                    }
+                }
+                "cloud-signin" => {
+                    if let Some(c) = cloud::cloud() {
+                        c.sign_in();
+                    }
+                }
+                "cloud-signout" => {
+                    if let Some(c) = cloud::cloud() {
+                        c.sign_out().await;
+                    }
+                }
+                "cloud-setup" => {
+                    if let Some(c) = cloud::cloud() {
+                        show(c.propose_keys());
+                    }
+                }
+                "cloud-sync" => {
+                    if let Some(c) = cloud::cloud() {
+                        c.sync(true).await;
+                    }
+                }
+                "cloud-restore" => cloud_restore().await,
+                "cloud-rotate" => {
+                    if let Some(c) = cloud::cloud()
+                        && confirm(
+                            "Replace her key? Her current link stops working, and you show her the new one.",
+                        )
+                    {
+                        match c.rotate().await {
+                            Ok(()) => go("#/cloud/link"),
+                            Err(e) => flash_error(&e),
+                        }
                     }
                 }
                 "drive-disconnect" => {
@@ -245,7 +326,14 @@ async fn route() {
         ["settings"] => app()
             .profile()
             .await
-            .map(|p| maud::html! { (views::settings(&p)) (drive::settings_section()) }),
+            .map(|p| {
+                maud::html! { (views::settings(&p)) (drive::settings_section()) (cloud::settings_section()) }
+            }),
+        ["mine"] => mine(None).await,
+        ["mine", y] => mine(y.parse().ok()).await,
+        ["cloud", "link"] => Ok(cloud::cloud()
+            .and_then(|c| c.her_link())
+            .unwrap_or_else(|| views::error("Set up the cloud copy in Settings first."))),
         ["backup"] => app()
             .history()
             .await
@@ -277,6 +365,10 @@ async fn home() -> Result<Html, AppError> {
     let a = app();
     let profile = a.profile().await?;
     if profile.pay.hourly_rate.0 == 0 {
+        // The employee's phone: her statements are the point of this page.
+        if cloud::cloud().is_some_and(|c| c.has_her_key()) {
+            return mine(None).await;
+        }
         return Ok(views::needs_settings());
     }
     let runs = a.history().await?;
@@ -431,4 +523,47 @@ async fn import(kind: &str, text: &str) {
         }
         Err(e) => flash_error(&e.to_string()),
     }
+}
+
+async fn mine(year: Option<i32>) -> Result<Html, AppError> {
+    match cloud::cloud() {
+        Some(c) => c.mine(year).await.map_err(AppError::BadFile),
+        None => Ok(views::error(
+            "This copy of the page has no cloud copy built in.",
+        )),
+    }
+}
+
+async fn cloud_recover(form: &HtmlFormElement) {
+    let (Some(c), Some(f)) = (cloud::cloud(), forms::Fields::of(form)) else {
+        return;
+    };
+    match c.recover(&f.text("code")).await {
+        Ok(()) => {
+            route().await;
+            flash(views::notice(
+                "Keys restored. To bring the payroll into this browser, use “Restore this browser from the cloud”.",
+            ));
+        }
+        Err(e) => flash_error(&e),
+    }
+}
+
+async fn cloud_confirm(form: &HtmlFormElement) {
+    let (Some(c), Some(f)) = (cloud::cloud(), forms::Fields::of(form)) else {
+        return;
+    };
+    match c.confirm_keys(&f.text("last")).await {
+        Ok(()) => go("#/cloud/link"),
+        Err(e) => flash_error(&e),
+    }
+}
+
+async fn cloud_restore() {
+    let Some(c) = cloud::cloud() else { return };
+    let json = match c.cloud_backup().await {
+        Ok(j) => j,
+        Err(e) => return flash_error(&e),
+    };
+    import("backup", &json).await;
 }

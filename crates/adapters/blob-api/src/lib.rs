@@ -75,6 +75,8 @@ pub struct ApiStore<H, T, Z> {
     sleep: Z,
     queue: Rc<RefCell<Queue>>,
     active: Rc<Cell<bool>>,
+    /// A flush is running; another call leaves the queue to it (it runs until the queue is empty).
+    flushing: Rc<Cell<bool>>,
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -99,6 +101,7 @@ impl<H: HttpClient, T: TokenSource, Z: Sleep> ApiStore<H, T, Z> {
             sleep,
             queue: Rc::default(),
             active: Rc::new(Cell::new(true)),
+            flushing: Rc::default(),
         }
     }
 
@@ -163,9 +166,25 @@ impl<H: HttpClient, T: TokenSource, Z: Sleep> ApiStore<H, T, Z> {
         }
     }
 
-    /// Send every queued change, oldest id first. Stops at the first failure, leaving it and
-    /// the rest queued. Returns how many changes the API confirmed.
+    /// Send every queued change, in id order, including changes queued while it runs. Stops at
+    /// the first failure, leaving it and the rest queued. Returns how many changes the API
+    /// confirmed. While one flush runs, another call returns `Ok(0)` at once, so the same change
+    /// is never sent twice at the same time.
     pub async fn flush(&self) -> Result<usize, SyncError> {
+        if self.flushing.replace(true) {
+            return Ok(0);
+        }
+        let r = self.flush_all().await;
+        self.flushing.set(false);
+        r
+    }
+
+    /// Whether a flush is running.
+    pub fn is_flushing(&self) -> bool {
+        self.flushing.get()
+    }
+
+    async fn flush_all(&self) -> Result<usize, SyncError> {
         let mut done = 0;
         loop {
             let next = {

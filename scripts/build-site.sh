@@ -7,6 +7,10 @@
 #   NANNY_GDRIVE_CLIENT_ID  Google OAuth client id to build in. Empty or unset: no Google Drive
 #                           section and no network calls after loading. Cargo rebuilds when it
 #                           changes.
+#   NANNY_API_URL, NANNY_COGNITO_DOMAIN, NANNY_COGNITO_CLIENT_ID
+#                           The encrypted AWS copy (see infra/README.md). All three set: the
+#                           "Cloud copy" section and her page are built in, and the page's
+#                           connect-src allows those two origins. Any unset: no cloud code runs.
 #
 # Examples: ./scripts/build-site.sh
 #           OUT=site-drive NANNY_GDRIVE_CLIENT_ID=test-client-id.apps.googleusercontent.com ./scripts/build-site.sh
@@ -18,12 +22,32 @@ if [[ ! "$OUT" =~ ^site[A-Za-z0-9_-]*$ ]]; then
   exit 1
 fi
 export NANNY_GDRIVE_CLIENT_ID="${NANNY_GDRIVE_CLIENT_ID:-}"
+export NANNY_API_URL="${NANNY_API_URL:-}" NANNY_COGNITO_DOMAIN="${NANNY_COGNITO_DOMAIN:-}"
+export NANNY_COGNITO_CLIENT_ID="${NANNY_COGNITO_CLIENT_ID:-}"
+cloud=""
+if [[ -n "$NANNY_API_URL" && -n "$NANNY_COGNITO_DOMAIN" && -n "$NANNY_COGNITO_CLIENT_ID" ]]; then
+  origin_re='^https://[A-Za-z0-9.-]+$'
+  for o in "${NANNY_API_URL%/}" "${NANNY_COGNITO_DOMAIN%/}"; do
+    if [[ ! "$o" =~ $origin_re ]]; then
+      echo "NANNY_API_URL and NANNY_COGNITO_DOMAIN must be https origins (got '$o')" >&2
+      exit 1
+    fi
+  done
+  cloud="${NANNY_API_URL%/} ${NANNY_COGNITO_DOMAIN%/}"
+fi
 cargo build -p nanny_web --release --target wasm32-unknown-unknown
 rm -rf "$OUT"
 mkdir -p "$OUT/pkg"
 wasm-bindgen --target web --no-typescript --out-dir "$OUT/pkg" \
   target/wasm32-unknown-unknown/release/nanny_web.wasm
 cp site-src/* "$OUT/"
+if [[ -n "$cloud" ]]; then
+  # The page may call the API and Cognito's token endpoint; nothing else is added.
+  sed -i.bak "s#connect-src 'self' https://www.googleapis.com;#connect-src 'self' https://www.googleapis.com $cloud;#" "$OUT/index.html"
+  rm -f "$OUT/index.html.bak"
+  grep -q "$cloud" "$OUT/index.html" || { echo "could not add the cloud origins to the CSP" >&2; exit 1; }
+fi
 touch "$OUT/.nojekyll"
 if [[ -n "$NANNY_GDRIVE_CLIENT_ID" ]]; then drive="Google Drive available"; else drive="no Google Drive"; fi
+if [[ -n "$cloud" ]]; then drive="$drive, cloud copy at $cloud"; fi
 echo "Built $OUT/ ($(du -sh "$OUT" | cut -f1), $drive). Serve it with: python3 -m http.server -d $OUT 8000"

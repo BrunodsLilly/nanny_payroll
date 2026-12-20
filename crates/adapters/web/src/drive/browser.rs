@@ -48,35 +48,41 @@ impl HttpClient for FetchClient {
                 body: Vec::new(),
             });
         }
-        let init = RequestInit::new();
-        init.set_method(req.method.as_str());
-        init.set_mode(RequestMode::Cors);
-        init.set_credentials(RequestCredentials::Omit);
-        init.set_cache(RequestCache::NoStore);
-        let headers = Headers::new().map_err(js_error)?;
-        for (k, v) in &req.headers {
-            headers.set(k, v).map_err(js_error)?;
-        }
-        init.set_headers(&headers);
-        if !req.body.is_empty() {
-            init.set_body(&Uint8Array::from(req.body.as_slice()));
-        }
-        let request = Request::new_with_str_and_init(&req.url, &init).map_err(js_error)?;
-        let resp: Response = JsFuture::from(crate::platform::window().fetch_with_request(&request))
-            .await
-            .map_err(js_error)?
-            .unchecked_into();
-        let status = resp.status();
-        let buf = JsFuture::from(resp.array_buffer().map_err(js_error)?)
-            .await
-            .map_err(js_error)?;
-        Ok(HttpResponse {
-            status,
-            body: Uint8Array::new(&buf).to_vec(),
-        })
+        fetch(req).await
     }
 }
 
+/// `fetch` without cookies or cache, for any port adapter that already checked the URL.
+pub async fn fetch(req: HttpRequest) -> Result<HttpResponse, HttpError> {
+    let init = RequestInit::new();
+    init.set_method(req.method.as_str());
+    init.set_mode(RequestMode::Cors);
+    init.set_credentials(RequestCredentials::Omit);
+    init.set_cache(RequestCache::NoStore);
+    let headers = Headers::new().map_err(js_error)?;
+    for (k, v) in &req.headers {
+        headers.set(k, v).map_err(js_error)?;
+    }
+    init.set_headers(&headers);
+    if !req.body.is_empty() {
+        init.set_body(&Uint8Array::from(req.body.as_slice()));
+    }
+    let request = Request::new_with_str_and_init(&req.url, &init).map_err(js_error)?;
+    let resp: Response = JsFuture::from(crate::platform::window().fetch_with_request(&request))
+        .await
+        .map_err(js_error)?
+        .unchecked_into();
+    let status = resp.status();
+    let buf = JsFuture::from(resp.array_buffer().map_err(js_error)?)
+        .await
+        .map_err(js_error)?;
+    Ok(HttpResponse {
+        status,
+        body: Uint8Array::new(&buf).to_vec(),
+    })
+}
+
+#[derive(Clone, Copy, Default)]
 pub struct TimeoutSleep;
 
 impl Sleep for TimeoutSleep {
