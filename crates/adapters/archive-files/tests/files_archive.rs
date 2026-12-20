@@ -301,7 +301,18 @@ fn statement_and_year_files_unchanged() {
         ),
         ("year/2026/summary", include_str!("golden/year_file.html")),
     ] {
-        assert_eq!(blobs.get(key).unwrap().text(), golden, "{key}");
+        let blob = blobs.get(key).unwrap();
+        let got = blob.text();
+        if let Ok(dir) = std::env::var("NANNY_BLESS_DIR") {
+            let name = match key {
+                "statement/run-0001" => "statement_file.html",
+                "statement/run-0002" => "statement_file_ytd.html",
+                _ => "year_file.html",
+            };
+            std::fs::write(format!("{dir}/{name}"), &got).unwrap();
+            continue;
+        }
+        assert_eq!(got, golden, "{key}");
     }
 }
 

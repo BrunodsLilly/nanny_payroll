@@ -21,6 +21,7 @@ pub enum DomainError {
     NoTaxTable { year: i32 },
     NothingToPay,
     NoHourlyRate,
+    BadPeriod,
 }
 
 impl fmt::Display for DomainError {
@@ -32,6 +33,9 @@ impl fmt::Display for DomainError {
             ),
             DomainError::NothingToPay => f.write_str("Enter the hours worked or sick hours used."),
             DomainError::NoHourlyRate => f.write_str("Set the hourly rate in Settings first."),
+            DomainError::BadPeriod => f.write_str(
+                "The pay period must start on or before it ends, end on or before the pay date, and last at most 31 days.",
+            ),
         }
     }
 }
@@ -55,6 +59,11 @@ pub fn validate(input: &WeekInput, settings: &PaySettings) -> Result<TaxTable, D
     }
     if input.hours.0 == 0 && input.sick_hours_used.0 == 0 {
         return Err(DomainError::NothingToPay);
+    }
+    let (start, end) = input.period();
+    let span = end.days_since_epoch() - start.days_since_epoch();
+    if start > end || end > input.pay_date || span > 30 {
+        return Err(DomainError::BadPeriod);
     }
     Ok(table)
 }
@@ -139,6 +148,28 @@ mod tests {
             runs.iter().find(|r| r.id == "r8").unwrap().result.futa,
             Cents(2100)
         );
+    }
+
+    #[test]
+    fn pay_period_defaults_and_validation() {
+        let mut r = run("a", "2026-01-09", 4000);
+        let (s, e) = r.input.period();
+        assert_eq!(
+            (s.to_string(), e.to_string()),
+            ("2026-01-03".into(), "2026-01-09".into())
+        );
+        assert!(validate(&r.input, &r.settings).is_ok());
+        r.input.period_start = Date::parse("2026-01-05");
+        r.input.period_end = Date::parse("2026-01-04");
+        assert_eq!(validate(&r.input, &r.settings), Err(DomainError::BadPeriod));
+        r.input.period_end = Date::parse("2026-01-10");
+        assert_eq!(validate(&r.input, &r.settings), Err(DomainError::BadPeriod));
+        r.input.period_start = Date::parse("2025-12-01");
+        r.input.period_end = Date::parse("2026-01-08");
+        assert_eq!(validate(&r.input, &r.settings), Err(DomainError::BadPeriod));
+        r.input.period_start = Date::parse("2025-12-27");
+        r.input.period_end = Date::parse("2026-01-02");
+        assert!(validate(&r.input, &r.settings).is_ok());
     }
 
     #[test]

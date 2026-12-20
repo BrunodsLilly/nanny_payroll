@@ -62,6 +62,14 @@ pub async fn statement(id: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+/// The employee's copy (no private note), to the share sheet.
+pub async fn share_statement(id: &str) -> Result<(), AppError> {
+    let st = crate::app().statement(id).await?;
+    let file = PDF.with(|p| p.render(&nanny_document::statement_for_employee(&st)));
+    crate::platform::share_or_download(&statement_name(&st), &file.bytes, file.mime).await;
+    Ok(())
+}
+
 pub async fn year(y: i32) -> Result<(), AppError> {
     let rep = crate::app().year_report(y).await?;
     offer_pdf(&year_name(y), &nanny_document::year(&rep));

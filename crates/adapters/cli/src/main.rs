@@ -79,6 +79,16 @@ impl Opts {
             sick_hours_used: self.hours("sick")?,
             amount_sent,
             note: self.get("note").unwrap_or_default().to_string(),
+            period_start: self.date("period-start")?,
+            period_end: self.date("period-end")?,
+        })
+    }
+
+    fn date(&self, k: &str) -> Result<Option<Date>, String> {
+        self.get(k).map_or(Ok(None), |d| {
+            Date::parse(d)
+                .map(Some)
+                .ok_or(format!("--{k}: not a date: {d}"))
         })
     }
 }

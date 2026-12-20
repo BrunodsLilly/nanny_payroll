@@ -49,7 +49,19 @@ pub fn week(f: &Fields) -> Result<WeekInput, String> {
         sick_hours_used: f.hours("sick_hours_used", "Sick hours used")?,
         amount_sent,
         note: f.text("note"),
+        period_start: optional_date(f, "period_start", "Pay period start")?,
+        period_end: optional_date(f, "period_end", "Pay period end")?,
     })
+}
+
+fn optional_date(f: &Fields, name: &str, label: &str) -> Result<Option<Date>, String> {
+    let v = f.text(name);
+    if v.is_empty() {
+        return Ok(None);
+    }
+    Date::parse(&v)
+        .map(Some)
+        .ok_or(format!("{label}: \"{v}\" is not a date."))
 }
 
 pub fn profile(f: &Fields) -> Result<Profile, String> {
