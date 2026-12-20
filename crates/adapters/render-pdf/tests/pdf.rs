@@ -97,8 +97,8 @@ fn a_statement_is_a_pdf_with_its_figures_as_text() {
     }
 }
 
-/// Same bytes across renders and renderers, and the exact bytes `f5e1518` wrote (length and
-/// FNV-1a hash, captured there), so caching the compressed fonts changed no file.
+/// Same bytes across renders and renderers, and the exact bytes captured at `f5e1518` (length and
+/// FNV-1a hash), updated when the statement gained its pay period and identity facts.
 #[test]
 fn rendering_is_deterministic() {
     let rep = test_support::year(52);
@@ -106,14 +106,14 @@ fn rendering_is_deterministic() {
     for (doc, len, hash) in [
         (
             nanny_document::statement(&one_statement()),
-            0x8d08,
-            0xe985641c044fe61f_u64,
+            0x8d60,
+            0x6ea0_b98d_bd6b_d4f3_u64,
         ),
         (nanny_document::year(&rep), 0x906e, 0x3d377194abaceb56),
         (
             nanny_document::statements(&rep),
-            0x1b58b,
-            0x4fad0f2259f8c239,
+            0x1c806,
+            0xde5a_7daf_ca5f_1273,
         ),
     ] {
         let a = r.pdf(&doc);
@@ -274,7 +274,10 @@ fn empty_names_and_withholding_off_render() {
         },
     );
     let t = text(&pdf(&nanny_document::statement(&st)));
-    has(&t, "Employer (set in Settings) Employee (set in Settings)");
+    has(
+        &t,
+        "Employer (set in Settings) Employer address (set in Settings) Employee (set in Settings) Employee SSN (set in Settings)",
+    );
     has(&t, "Withholding: federal off, California off");
     assert!(!t.contains("Federal income tax"));
 }

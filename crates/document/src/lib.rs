@@ -12,7 +12,7 @@ mod tax;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
-pub use build::{employer, slip, statement, statements, year};
+pub use build::{employer, slip, statement, statement_for_employee, statements, year};
 pub use format::{hrs, minus, pct, plain, signed};
 pub use model::{
     Align, Block, Cell, Document, Grid, GridRow, Kind, Line, LineKind, Run, Slot, Styles, Text,

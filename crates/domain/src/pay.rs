@@ -55,6 +55,21 @@ pub struct WeekInput {
     /// What was actually sent, if recorded.
     pub amount_sent: Option<Cents>,
     pub note: String,
+    /// First and last day of the pay period. When absent, the 7 days ending on the pay date.
+    pub period_start: Option<Date>,
+    pub period_end: Option<Date>,
+}
+
+impl WeekInput {
+    /// The pay period's inclusive dates, as the statement shows them (CA Labor Code 226).
+    pub fn period(&self) -> (Date, Date) {
+        let end = self.period_end.unwrap_or(self.pay_date);
+        let start = self
+            .period_start
+            .or_else(|| end.add_days(-6))
+            .unwrap_or(end);
+        (start, end)
+    }
 }
 
 impl Default for WeekInput {
@@ -70,6 +85,8 @@ impl Default for WeekInput {
             sick_hours_used: Hours::ZERO,
             amount_sent: None,
             note: String::new(),
+            period_start: None,
+            period_end: None,
         }
     }
 }

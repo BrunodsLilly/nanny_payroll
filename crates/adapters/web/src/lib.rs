@@ -135,6 +135,7 @@ fn listen() {
         spawn_local(async move {
             let done = match (action.as_str(), year) {
                 ("download-pdf", _) => downloads::statement(&id).await,
+                ("share-pdf", _) => downloads::share_statement(&id).await,
                 ("download-year-pdf", Some(y)) => downloads::year(y).await,
                 ("download-statements-pdf", Some(y)) => downloads::statements(y).await,
                 ("download-csv", Some(y)) => downloads::csv(y).await,

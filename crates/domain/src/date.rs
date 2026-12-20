@@ -37,6 +37,32 @@ impl Date {
         Date::new(y.parse().ok()?, m.parse().ok()?, d.parse().ok()?)
     }
 
+    /// Days since 1970-01-01 (negative before).
+    pub fn days_since_epoch(&self) -> i64 {
+        // Howard Hinnant's days_from_civil.
+        let y = self.year as i64 - i64::from(self.month <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let m = self.month as i64;
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + self.day as i64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    /// The date `n` days later (earlier when negative). `None` outside years 1900 to 9999.
+    pub fn add_days(&self, n: i64) -> Option<Date> {
+        let z = self.days_since_epoch() + n + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        Date::new(i32::try_from(y).ok()?, m, d)
+    }
+
     /// Calendar quarter, 1 to 4.
     pub fn quarter(&self) -> u8 {
         (self.month - 1) / 3 + 1
@@ -82,6 +108,39 @@ mod tests {
         assert_eq!(Date::parse("2026-02-29"), None);
         assert_eq!(Date::parse("2028-02-29").unwrap().to_string(), "2028-02-29");
         assert_eq!(Date::parse("nope"), None);
+    }
+
+    #[test]
+    fn day_arithmetic() {
+        let d = Date::parse("2026-03-01").unwrap();
+        assert_eq!(d.add_days(-1).unwrap().to_string(), "2026-02-28");
+        assert_eq!(
+            Date::parse("2028-03-01")
+                .unwrap()
+                .add_days(-1)
+                .unwrap()
+                .to_string(),
+            "2028-02-29"
+        );
+        assert_eq!(
+            Date::parse("2026-12-31")
+                .unwrap()
+                .add_days(1)
+                .unwrap()
+                .to_string(),
+            "2027-01-01"
+        );
+        assert_eq!(Date::parse("1970-01-01").unwrap().days_since_epoch(), 0);
+        assert_eq!(
+            Date::parse("2026-12-18").unwrap().days_since_epoch(),
+            20_805
+        );
+        for n in [-400, -1, 0, 1, 59, 365, 1000] {
+            assert_eq!(
+                d.add_days(n).unwrap().days_since_epoch() - d.days_since_epoch(),
+                n
+            );
+        }
     }
 
     #[test]

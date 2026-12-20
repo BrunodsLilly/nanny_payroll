@@ -50,6 +50,8 @@ pub fn week(i: usize) -> WeekInput {
         } else {
             String::new()
         },
+        period_start: None,
+        period_end: None,
     }
 }
 
