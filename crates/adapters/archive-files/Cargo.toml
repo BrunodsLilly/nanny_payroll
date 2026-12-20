@@ -10,6 +10,9 @@ repository.workspace = true
 nanny_app = { workspace = true }
 nanny_document = { workspace = true }
 nanny_domain = { workspace = true }
+nanny_crypto = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 # Only for the pay-run CSV; statements and years go through the DocumentRenderer port.
 nanny_render = { workspace = true }
 

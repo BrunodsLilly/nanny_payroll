@@ -110,6 +110,11 @@ pub fn object_id(key: &Key, logical_key: &str) -> String {
     hex(&mac.finalize().into_bytes()[..16])
 }
 
+/// SHA-256 of `bytes`, so a store can tell unchanged plaintext without keeping it.
+pub fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
 pub fn seal(key: &Key, rng: &dyn Random, id: &str, header: &Header, body: &[u8]) -> Vec<u8> {
     let h = serde_json::to_vec(header).expect("header serializes");
     let mut plain = Vec::with_capacity(4 + h.len() + body.len());
