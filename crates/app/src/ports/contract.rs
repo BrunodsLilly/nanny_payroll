@@ -55,14 +55,18 @@ async fn put_again_replaces_name_included<S: BlobStore, P: BlobProbe<S>>(
         "BlobStore contract: put stores the name, MIME type and bytes"
     );
     store
-        .put(KEY, "2030/Contract/second.txt", MIME, b"second")
+        .put(KEY, "2031/Other/second.csv", "text/csv", b"second")
         .await
         .expect("second put");
     probe.flush(&store).await;
     assert_eq!(
         probe.peek(KEY),
-        file("2030/Contract/second.txt", b"second"),
-        "BlobStore contract: writing the same key again replaces the file, name included"
+        Some((
+            "2031/Other/second.csv".to_string(),
+            "text/csv".to_string(),
+            b"second".to_vec()
+        )),
+        "BlobStore contract: writing the same key again replaces the file, name (folder too) and MIME type included"
     );
 }
 
