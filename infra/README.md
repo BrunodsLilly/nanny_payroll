@@ -2,7 +2,8 @@
 
 Pulumi (TypeScript) for: a private S3 bucket of ciphertext, the Rust Lambda
 (`crates/adapters/api-lambda`), an HTTP API with a Cognito JWT authorizer, and the Cognito user
-pool (admin-created users, authenticator-app MFA, groups `writer` and `reader`).
+pool (admin-created users, groups `writer` and `reader`; password and authenticator app, or an
+emailed code and Face ID for the employee once `senderEmail` is set).
 
 AWS never holds a key: the browser seals every file (AES-256-GCM) and stores it under an HMAC id.
 The design and its review are in `docs/designs/2026-12-20-aws-encrypted-sync.md`.
@@ -119,6 +120,26 @@ come back with the recovery code.
 
 Cognito emails each user a temporary password. At first sign-in they set a password and add an
 authenticator app.
+
+## Before inviting the employee: codes instead of a password
+
+With `senderEmail` set she types her email, gets a code, and can then add Face ID or a
+fingerprint. In this order:
+
+1. Sign in yourself first, with your password and your authenticator app added. This setting makes
+   the authenticator app optional for accounts that have none; an account that has one still needs
+   it, and can't use a code instead.
+2. `pulumi config set --secret senderEmail` (an address of yours; codes come from it), then
+   `pulumi preview` and `pulumi up`. AWS emails that address a link: open it. Codes don't arrive
+   until you do.
+3. When she agrees, `pulumi config set --secret nannyEmail`, `pulumi preview`, `pulumi up`. AWS
+   emails her one link to confirm her address (SES in its sandbox sends only to confirmed
+   addresses). Tell her it is coming. Cognito itself sends her no invitation.
+4. Sign in on your browser, print her card (Settings, "Her card"), and sit with her for the first
+   sign-in: scan, type the email, type the code, say yes to Face ID.
+
+A code is only as private as her mailbox, so the card matters too: without the key in it, a
+signed-in browser still can't read anything.
 
 ## Costs and undo
 

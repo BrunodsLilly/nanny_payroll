@@ -250,7 +250,24 @@ new aws.iam.RolePolicy("site-deploy", {
     }),
 });
 
-// ---------- Who: Cognito, admin-created users only, MFA required ----------
+// ---------- Who: Cognito, admin-created users only ----------
+//
+// Without `senderEmail`: everyone signs in with a password and an authenticator app.
+// With it (needed before the employee is invited): she types her email and gets a code, then can
+// add Face ID or a fingerprint; no password. Cognito sends codes only through SES, from an address
+// that is yours. Codes and required MFA can't be on together, so MFA becomes optional; an account
+// that has an authenticator app still can't get in without it, so the owner must have added
+// theirs before this is turned on (README.md).
+
+const senderEmail = config.getSecret("senderEmail");
+const signInDomain = pulumi.interpolate`${domainPrefix}.auth.${region}.amazoncognito.com`;
+
+// Each address confirms itself through a link AWS emails it. While SES is in its sandbox, which is
+// enough here, it sends only to confirmed addresses, so hers is one too.
+const sender = senderEmail && new aws.ses.EmailIdentity("sender", { email: senderEmail });
+if (senderEmail && nannyEmail) {
+    new aws.ses.EmailIdentity("nanny", { email: nannyEmail });
+}
 
 export const userPool = new aws.cognito.UserPool("users", {
     userPoolTier: "ESSENTIALS",
@@ -258,7 +275,16 @@ export const userPool = new aws.cognito.UserPool("users", {
     usernameAttributes: ["email"],
     autoVerifiedAttributes: ["email"],
     adminCreateUserConfig: { allowAdminCreateUserOnly: true },
-    mfaConfiguration: "ON",
+    mfaConfiguration: senderEmail ? "OPTIONAL" : "ON",
+    ...(sender && {
+        signInPolicy: { allowedFirstAuthFactors: ["PASSWORD", "EMAIL_OTP", "WEB_AUTHN"] },
+        webAuthnConfiguration: { relyingPartyId: signInDomain, userVerification: "required" },
+        emailConfiguration: {
+            emailSendingAccount: "DEVELOPER",
+            sourceArn: sender.arn,
+            fromEmailAddress: sender.email,
+        },
+    }),
     softwareTokenMfaConfiguration: { enabled: true },
     passwordPolicy: {
         minimumLength: 12,
@@ -283,7 +309,9 @@ export const client = new aws.cognito.UserPoolClient("site", {
     supportedIdentityProviders: ["COGNITO"],
     callbackUrls: [siteUrl],
     logoutUrls: [siteUrl],
-    explicitAuthFlows: ["ALLOW_REFRESH_TOKEN_AUTH"],
+    explicitAuthFlows: senderEmail
+        ? ["ALLOW_USER_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
+        : ["ALLOW_REFRESH_TOKEN_AUTH"],
     preventUserExistenceErrors: "ENABLED",
     enableTokenRevocation: true,
     accessTokenValidity: 60,
@@ -295,8 +323,16 @@ export const client = new aws.cognito.UserPoolClient("site", {
 new aws.cognito.UserPoolDomain("signin", {
     domain: domainPrefix,
     userPoolId: userPool.id,
-    managedLoginVersion: 1,
+    // Codes and passkeys are only on the newer sign-in page, which needs a style to show at all.
+    managedLoginVersion: senderEmail ? 2 : 1,
 });
+if (senderEmail) {
+    new aws.cognito.ManagedLoginBranding("signin", {
+        userPoolId: userPool.id,
+        clientId: client.id,
+        useCognitoProvidedValues: true,
+    });
+}
 
 const writer = new aws.cognito.UserGroup("writer", {
     name: "writer",
@@ -309,12 +345,17 @@ const reader = new aws.cognito.UserGroup("reader", {
     description: "The employee: reads her own space only.",
 });
 
-function member(name: string, email: pulumi.Output<string>, group: aws.cognito.UserGroup) {
+function member(
+    name: string,
+    email: pulumi.Output<string>,
+    group: aws.cognito.UserGroup,
+    invite: Partial<aws.cognito.UserArgs>,
+) {
     const user = new aws.cognito.User(name, {
         userPoolId: userPool.id,
         username: email,
         attributes: { email, email_verified: "true" },
-        desiredDeliveryMediums: ["EMAIL"],
+        ...invite,
     });
     new aws.cognito.UserInGroup(name, {
         userPoolId: userPool.id,
@@ -322,9 +363,11 @@ function member(name: string, email: pulumi.Output<string>, group: aws.cognito.U
         groupName: group.name,
     });
 }
-member("owner", ownerEmail, writer);
+const emailPassword = { desiredDeliveryMediums: ["EMAIL"] };
+member("owner", ownerEmail, writer, emailPassword);
 if (nannyEmail) {
-    member("nanny", nannyEmail, reader);
+    // With codes she needs no password, so Cognito sends her nothing: her card is the invitation.
+    member("nanny", nannyEmail, reader, senderEmail ? { messageAction: "SUPPRESS" } : emailPassword);
 }
 
 // ---------- Compute: the Rust Lambda, allowed only this bucket ----------
@@ -463,7 +506,7 @@ new aws.lambda.Permission("api", {
 // ---------- What the site build needs (none of it secret) ----------
 
 export const apiUrl = api.apiEndpoint;
-export const cognitoDomain = pulumi.interpolate`https://${domainPrefix}.auth.${region}.amazoncognito.com`;
+export const cognitoDomain = pulumi.interpolate`https://${signInDomain}`;
 export const cognitoClientId = client.id;
 export const bucketName = bucket.id;
 // The site deploy (repository variables and one secret; see README.md).

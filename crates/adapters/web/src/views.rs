@@ -72,11 +72,12 @@ pub fn notice(msg: &str) -> Html {
     html! { p.flash.good role="status" { (msg) } }
 }
 
-pub fn needs_settings() -> Html {
+pub fn needs_settings(cloud: bool) -> Html {
     html! {
         section.card {
             h2 { "Start here" }
             p { "Set the hourly rate and withholding in " a href="#/settings" { "Settings" } " first. Everything you enter stays in this browser." }
+            @if cloud { p.muted { "Here to see your own pay? Point your phone's camera at your card." } }
         }
     }
 }

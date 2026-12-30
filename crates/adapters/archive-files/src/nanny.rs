@@ -10,7 +10,7 @@
 //! | `mine/<run id>` | her statement PDF |
 //! | `w2/<year>` | her W-2 copies (B, C and 2) as one PDF, once every field of the form is set |
 
-use crate::{JSON, layout};
+use crate::JSON;
 use nanny_app::{Archive, ArchiveError, Backup, Statement, TaxForms, YearReport};
 use nanny_app::{BlobError, BlobStore};
 use nanny_document::DocumentRenderer;
@@ -154,7 +154,7 @@ impl NannyIndex {
 }
 
 /// The year's W-2, only when nothing on it would print as "(not set)".
-fn w2_forms(report: &YearReport) -> Option<TaxForms> {
+pub(crate) fn w2_forms(report: &YearReport) -> Option<TaxForms> {
     let profile = &report.statements.first()?.profile;
     TaxForms::build(report.year(), &report.runs(), profile).filter(|f| f.missing.is_empty())
 }
@@ -208,12 +208,13 @@ impl<B: BlobStore, P: DocumentRenderer> Archive for NannyArchive<B, P> {
         if !self.blobs.is_active() {
             return Ok(());
         }
+        let d = st.run.input.pay_date;
         let file = self.pdf.render(&nanny_document::statement_for_employee(st));
         Ok(self
             .blobs
             .put(
                 &statement_key(&st.run.id),
-                &layout::statement_name(&st.run, file.extension),
+                &format!("{0}/Pay statement {1}.{2}", d.year, d, file.extension),
                 file.mime,
                 &file.bytes,
             )

@@ -174,7 +174,7 @@ fn each_space_holds_only_sealed_files_under_opaque_ids() {
     assert!(!text.contains("private note"));
 
     let (name, pdf) = read(&w.her_store, &key(2), "mine/run-0001");
-    assert_eq!(name, "2026/Pay statements/2026-01-09 run-0001.pdf");
+    assert_eq!(name, "2026/Pay statement 2026-01-09.pdf");
     assert!(pdf.starts_with(b"%PDF"));
 }
 

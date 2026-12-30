@@ -47,6 +47,34 @@ dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem
 dl.meta dt { font-weight: 600; }
 dl.meta dd { margin: 0; }
 pre { background: #f2efe8; padding: .6rem; border-radius: 6px; overflow-x: auto; }
+/* The employer's frame or the employee's: the page sets data-view once it knows which. */
+body:not([data-view]) header > *, body:not([data-view]) footer { visibility: hidden; }
+body:not([data-view="hers"]) .for-her, body[data-view="hers"] .for-owner { display: none; }
+header .for-her { margin: 0; font-size: 1.15rem; font-weight: 700; }
+
+/* Her page: one column, big targets, nothing wider than the phone. */
+.mine { max-width: 30rem; margin: 1rem auto; }
+.mine .rows { background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.mine .row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 3rem; padding: .5rem 1rem; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.mine .row:last-child { border-bottom: 0; }
+.mine .row > :last-child { text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.mine .row small { display: block; color: var(--muted); font-size: .88rem; font-weight: 400; }
+.mine .row.total { font-weight: 700; }
+.mine .net-row { font-size: 1.25rem; background: #eef5f0; border-radius: 0 0 10px 10px; }
+.mine .latest { display: flex; flex-direction: column; gap: .15rem; padding: 1rem 1.25rem; background: var(--brand); color: #fff; border-radius: 10px; text-decoration: none; }
+.mine .latest strong { font-size: 2.4rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.mine .latest .see { margin-top: .4rem; text-decoration: underline; text-underline-offset: 3px; }
+.mine .sick { display: flex; justify-content: space-between; gap: 1rem; padding: .8rem 1rem; margin: .75rem 0; background: #eef5f0; border-radius: 10px; }
+.mine .back { display: inline-block; padding: .5rem 0; color: var(--brand); font-weight: 600; text-decoration: none; }
+.mine .years a, .mine .years strong { padding: .5rem .6rem; color: var(--brand); }
+.mine button, .mine .button { min-height: 2.75rem; }
+.actions.wide { flex-direction: column; }
+.actions.wide > * { width: 100%; text-align: center; }
+
+/* Her card, printed at about the size of a postcard. */
+.pay-card { max-width: 22rem; margin: 1.5rem auto; padding: 1.25rem; text-align: center; background: #fff; border: 2px dashed #c9c4b8; border-radius: 10px; }
+.pay-card p { margin: .4rem 0; }
+
 @media print {
   body { background: #fff; }
   .no-print, header, footer, #flash { display: none !important; }

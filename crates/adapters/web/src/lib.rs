@@ -195,6 +195,10 @@ fn listen() {
                 ("download-csv", Some(y)) => downloads::csv(y).await,
                 ("download-w2-pdf", Some(y)) => downloads::w2_copies(y).await,
                 ("download-w2-entry-pdf", Some(y)) => downloads::w2_entry_sheet(y).await,
+                ("mine-w2", Some(y)) => match cloud::cloud() {
+                    Some(c) => c.download_her_w2(y).await.map_err(AppError::BadFile),
+                    None => Ok(()),
+                },
                 ("mine-pdf", _) => match cloud::cloud() {
                     Some(c) => c.download_hers(&id).await.map_err(AppError::BadFile),
                     None => Ok(()),
@@ -238,6 +242,17 @@ fn listen() {
                 "cloud-sync" => {
                     if let Some(c) = cloud::cloud() {
                         c.sync(true).await;
+                    }
+                }
+                "mine-passkey" => {
+                    if let Some(c) = cloud::cloud() {
+                        c.add_passkey();
+                    }
+                }
+                "mine-passkey-no" => {
+                    if let Some(c) = cloud::cloud() {
+                        c.passkey_answered();
+                        route().await;
                     }
                 }
                 "cloud-restore" => cloud_restore().await,
@@ -330,7 +345,12 @@ async fn route() {
     let path = h.trim_start_matches('#');
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     mark_nav(&format!("#/{}", parts[0]));
+    let on_her_page = parts[0] == "mine";
+    let hers = her_phone(on_her_page).await;
+    show_as(hers);
     let result = match parts.as_slice() {
+        // Her phone has one page; the employer's never open on it.
+        _ if hers && !on_her_page => mine(None, None).await,
         [""] => home().await,
         ["history"] => history().await,
         ["settings"] => app()
@@ -339,8 +359,9 @@ async fn route() {
             .map(|p| {
                 maud::html! { (views::settings(&p)) (drive::settings_section()) (cloud::settings_section()) }
             }),
-        ["mine"] => mine(None).await,
-        ["mine", y] => mine(y.parse().ok()).await,
+        ["mine"] => mine(None, None).await,
+        ["mine", y] => mine(y.parse().ok(), None).await,
+        ["mine", y, id] => mine(y.parse().ok(), Some(id)).await,
         ["cloud", "link"] => Ok(cloud::cloud()
             .and_then(|c| c.her_link())
             .unwrap_or_else(|| views::error("Set up the cloud copy in Settings first."))),
@@ -375,11 +396,7 @@ async fn home() -> Result<Html, AppError> {
     let a = app();
     let profile = a.profile().await?;
     if profile.pay.hourly_rate.0 == 0 {
-        // The employee's phone: her statements are the point of this page.
-        if cloud::cloud().is_some_and(|c| c.has_her_key()) {
-            return mine(None).await;
-        }
-        return Ok(views::needs_settings());
+        return Ok(views::needs_settings(cloud::cloud().is_some()));
     }
     let runs = a.history().await?;
     let input = WeekInput {
@@ -535,9 +552,33 @@ async fn import(kind: &str, text: &str) {
     }
 }
 
-async fn mine(year: Option<i32>) -> Result<Html, AppError> {
+/// The employee's phone: no payroll set up here and no owner key, but her key, or her page open.
+async fn her_phone(on_her_page: bool) -> bool {
+    let Some(c) = cloud::cloud() else {
+        return false;
+    };
+    let unset = app()
+        .profile()
+        .await
+        .is_ok_and(|p| p.pay.hourly_rate.0 == 0);
+    unset && !c.has_owner_key() && (c.has_her_key() || on_her_page)
+}
+
+/// The page's frame: the employer's menu, or none of it for the employee (see `style.css`).
+fn show_as(hers: bool) {
+    let doc = document();
+    doc.set_title(if hers { "Your pay" } else { "Nanny payroll" });
+    if let Some(b) = doc.body() {
+        let _ = b.set_attribute("data-view", if hers { "hers" } else { "owner" });
+    }
+}
+
+async fn mine(year: Option<i32>, statement: Option<&str>) -> Result<Html, AppError> {
     match cloud::cloud() {
-        Some(c) => c.mine(year).await.map_err(AppError::BadFile),
+        Some(c) => c
+            .mine(year, statement, app().today())
+            .await
+            .map_err(AppError::BadFile),
         None => Ok(views::error(
             "This copy of the page has no cloud copy built in.",
         )),

@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, devices } from 'playwright';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 const API = 'https://api.test.example';
@@ -32,6 +32,9 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 let failures = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures++; };
 const fail = (what) => check(false, what);
+const W2_FIELDS = { employer_ein: '00-0000000', employer_state_id: '00000000', employee_ssn_last4: '0000',
+  ...Object.fromEntries(['employer', 'employee'].flatMap((who) => [[`${who}_street`, '1 Test Street'], [`${who}_city`, 'Testville'],
+    [`${who}_state`, 'CA'], [`${who}_zip`, '90000']])) };
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 
 // ---- Fake Cognito: managed login (code + PKCE) and the token endpoint. ----
@@ -138,8 +141,8 @@ async function pdfText(buf) {
 const browser = await chromium.launch();
 const outside = [];
 const consoleErrors = [];
-async function newPage() {
-  const ctx = await browser.newContext({ viewport: { width: 900, height: 1000 }, acceptDownloads: true });
+async function newPage(device = { viewport: { width: 900, height: 1000 } }) {
+  const ctx = await browser.newContext({ ...device, acceptDownloads: true });
   await ctx.route('**/*', (route) => {
     const u = route.request().url();
     if (u.startsWith(url)) return route.continue();
@@ -216,10 +219,12 @@ await page.waitForSelector('text=That is not the last group');
 check(api.objects.size === 0, 'a wrong confirmation saves nothing');
 await page.fill('input[name=last]', code.split('-').pop().toLowerCase());
 await page.click('text=I wrote it down');
-await page.waitForSelector('text=Her sign-in link');
+await page.waitForSelector('text=Print her card');
 check(await page.isVisible('.qr svg'), 'her link is shown as a QR code');
+await page.click('text=Show the link');
 const herLink = (await page.textContent('#her-link')).trim();
 check(herLink.startsWith(url + '#/mine?key='), 'her link opens her page with her key in the fragment');
+await page.waitForSelector('.pay-card .qr svg');
 await until(page, 'first sync', () => ids('owner').length === 7 && ids('nanny').length === 3);
 check(ids('owner').length === 7 && ids('nanny').length === 3, `owner space: 6 files + keys; her space: years, index, 1 statement (${ids('owner').length}, ${ids('nanny').length})`);
 sealedOnly('after set-up');
@@ -232,25 +237,59 @@ await page.waitForSelector('#cloud >> text=Everything is in the cloud.');
 check(ids('nanny').length === 4, 'a new week adds her statement');
 
 // ---------- The employee's phone ----------
-const nanny = await newPage();
+// The year turns before she looks, so 2026's W-2 is due; one week in 2027 opens the new year.
+const nanny = await newPage(devices['iPhone 13']);
 const her = nanny.page;
+await nanny.ctx.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'canShare', { value: undefined }); });
+await nanny.ctx.clock.setFixedTime(new Date('2027-01-15T12:00:00'));
+const fits = async (what) => {
+  const w = await her.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+  check(w[0] <= w[1], `${what} fits her phone (${w[0]} of ${w[1]} px)`);
+};
 await her.goto(herLink);
-await her.waitForSelector('text=Sign in to see your statements');
+await her.waitForSelector('text=Sign in to see your pay');
 check(her.url() === url + '#/mine', `her key leaves the address bar at once (${her.url()})`);
+check(!(await her.isVisible('nav')) && await her.title() === 'Your pay', 'her phone shows none of the employer\'s menu');
+await fits('the sign-in page');
 await signIn(her, 'reader', 'button[data-action=cloud-signin]');
-await her.waitForSelector('text=2026 so far');
-const rows = await her.locator('tbody tr').count();
-check(rows === 2, `her page lists her 2 statements (${rows})`);
-check(await her.isVisible('text=2026-06-06 to 2026-06-12'), 'each row shows its pay period');
-const [download] = await Promise.all([her.waitForEvent('download'), her.locator('button[data-action=mine-pdf]').last().click()]);
-const pdf = await (async () => { const s = await download.createReadStream(); const parts = []; for await (const c of s) parts.push(c); return Buffer.concat(parts); })();
+await her.waitForSelector('.latest');
+check(await her.isVisible('text=Open with Face ID or fingerprint next time?'), 'the first sign-in offers Face ID');
+await her.click('text=Not now');
+await her.waitForSelector('#passkey-offer', { state: 'detached' });
+check((await her.locator('.latest, a.row').count()) === 2, 'her page lists her 2 statements');
+check((await her.textContent('.latest')).includes('June 12'), 'the newest pay is first');
+await fits('her page');
+check(await her.isVisible('text=Not ready yet'), 'the W-2 says so while the form is not complete');
+await her.locator('a.row').click();
+await her.waitForSelector('text=Regular pay');
+const lines = await her.textContent('#app');
+check(['Social Security', 'Medicare', 'California disability insurance', 'You took home', '$807.89'].every((t) => lines.includes(t))
+  && !lines.includes('private note'), 'one statement shows each deduction and the net, not the owner\'s note');
+check((await her.getAttribute('text=Something looks wrong?', 'href')).startsWith('sms:'), '"Something looks wrong?" opens a text message');
+await fits('a statement');
+const save = async (button) => {
+  const [d] = await Promise.all([her.waitForEvent('download'), her.click(button)]);
+  const parts = []; for await (const c of await d.createReadStream()) parts.push(c);
+  return [Buffer.concat(parts), d.suggestedFilename()];
+};
+const [pdf, pdfName] = await save('button[data-action=mine-pdf]');
 const text = await pdfText(pdf);
 check(pdf.subarray(0, 5).toString() === '%PDF-' && text.includes('Pay date 2026-06-05') && text.includes('Test Employee'),
-  `her PDF downloads and opens (${download.suggestedFilename()})`);
+  `her PDF downloads and opens (${pdfName})`);
 check(!text.includes('private note'), 'her copy leaves out the owner\'s note');
 const herCalls = api.calls.filter((c) => c.group === 'reader');
 check(herCalls.length > 0 && herCalls.every((c) => c.method === 'GET' && c.path.startsWith('/v1/nanny/')),
   `her browser only reads her own space (${herCalls.length} calls)`);
+await her.goto(url + '#/history');
+await her.waitForSelector('.latest');
+check(!(await her.isVisible('nav')), 'the employer\'s pages do not open on her phone');
+
+// A new tab, as when she comes back next week: still signed in.
+const again = await nanny.ctx.newPage();
+await again.goto(url);
+await again.waitForSelector('.latest');
+check(true, 'a new tab opens her page without signing in again');
+await again.close();
 const herStore = await her.evaluate(async () => {
   const db = await new Promise((res, rej) => { const r = indexedDB.open('nanny-payroll'); r.onsuccess = () => res(r.result); r.onerror = rej; });
   const keys = await new Promise((res) => { const r = db.transaction('settings').objectStore('settings').getAllKeys(); r.onsuccess = () => res(r.result); });
@@ -259,11 +298,46 @@ const herStore = await her.evaluate(async () => {
 });
 check(JSON.stringify(herStore) === '["cloud-nanny-key"]', `her browser holds only her key (${JSON.stringify(herStore)})`);
 
+// ---------- Her W-2 ----------
+await page.goto(url + '#/settings');
+for (const [name, value] of Object.entries(W2_FIELDS)) await page.fill(`input[name=${name}]`, value);
+await page.click('text=Save settings');
+await until(page, 'W-2 written', () => ids('nanny').length === 5);
+sealedOnly('with a W-2');
+await her.goto(url + '#/mine');
+await her.reload();
+const [w2, w2Name] = await save('button[data-action=mine-w2]');
+const w2Text = await pdfText(w2);
+check(w2Name === 'W-2 2026.pdf' && w2Text.includes('Test Employee') && /W-2/.test(w2Text), `her W-2 downloads (${w2Name})`);
+await fits('her page with the W-2');
+
+// ---------- Only she (and the owner) can open it ----------
+const other = await newPage(devices['iPhone 13']);
+const stranger = other.page;
+await stranger.goto(url + '#/mine');
+await stranger.waitForSelector("text=Point your phone's camera at your card");
+check(true, 'without her card the page has nothing to show');
+await stranger.goto(url + '#/mine?key=' + 'A'.repeat(43));
+await stranger.reload();
+await signIn(stranger, 'reader', 'button[data-action=cloud-signin]');
+await stranger.waitForSelector('text=No pay statements yet');
+check(true, 'even with her sign-in, a different key opens nothing');
+await other.ctx.close();
+const third = await newPage(devices['iPhone 13']);
+await third.page.goto(herLink);
+await signIn(third.page, 'nobody', 'button[data-action=cloud-signin]');
+await third.page.waitForSelector('text=This account cannot see this page');
+check(!(await third.page.isVisible('.latest')), 'with her card but another account, nothing opens');
+const refused = await third.page.evaluate(async (u) => (await fetch(u)).status, `${API}/v1/nanny/${ids('nanny')[0]}`);
+check(refused === 401, 'the API refuses a request without a sign-in');
+await third.ctx.close();
+
 // ---------- Owner replaces her key ----------
+await page.goto(url + '#/settings');
 const before = new Set(ids('nanny'));
 await page.click('#cloud >> text=Replace her key');
-await page.waitForSelector('text=Her sign-in link');
-await until(page, 'her space rewritten', () => ids('nanny').length === 4 && ids('nanny').every((i) => !before.has(i)));
+await page.waitForSelector('text=Print her card');
+await until(page, 'her space rewritten', () => ids('nanny').length === 5 && ids('nanny').every((i) => !before.has(i)));
 check(ids('nanny').every((i) => !before.has(i)), 'replacing her key rewrites her space under new ids');
 const newLink = (await page.textContent('#her-link')).trim();
 check(newLink !== herLink, 'her link changes');
@@ -289,11 +363,11 @@ await page.waitForSelector('#cloud >> text=Restore this browser from the cloud')
 await page.click('#cloud >> text=Restore this browser from the cloud');
 await page.waitForSelector('text=2 weeks saved in this browser');
 await page.goto(url + '#/history');
-check((await page.locator('text=2026-06-12').count()) > 0, 'the payroll is back in the new browser');
+check(await until(page, 'history shows', async () => (await page.locator('text=2026-06-12').count()) > 0), 'the payroll is back in the new browser');
 
 // After her key is replaced, her old key looks for objects that are gone: the API answers 404,
 // which Chromium logs as a failed resource load. Nothing else may show up.
-const unexpected = consoleErrors.filter((e) => !/status of 404/.test(e));
+const unexpected = consoleErrors.filter((e) => !/status of 40[14]/.test(e));
 check(unexpected.length === 0, `no console errors or CSP violations (${unexpected.length})`);
 check(outside.length === 0, `no request to any other outside host (${outside.join(', ')})`);
 

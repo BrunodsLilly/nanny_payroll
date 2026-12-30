@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "files": ["index.ts", "test/mocks.test.ts"]
+  "files": ["index.ts", "test/mocks.test.ts", "test/codes.test.ts"]
 }
