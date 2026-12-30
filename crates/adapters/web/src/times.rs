@@ -33,12 +33,29 @@ fn lateness(d: &Workday) -> Html {
     }
 }
 
+/// What opening a times file did, in a sentence or two.
+pub fn imported(r: &nanny_app::TimesImport) -> String {
+    let mut msg = format!(
+        "Done. {} added, {} completed.",
+        count(r.added as u32, "day"),
+        r.filled
+    );
+    if !r.kept.is_empty() {
+        let days: Vec<String> = r.kept.iter().map(|d| short_day(*d)).collect();
+        msg.push_str(&format!(
+            " The file has other times for {}; the ones here were kept.",
+            days.join(", ")
+        ));
+    }
+    msg
+}
+
 /// Today's card, at the top of the Pay and Times pages: one tap at the door, one when leaving.
 pub fn today(date: Date, day: Option<&Workday>) -> Html {
     let arrived = day.and_then(|d| d.arrived);
     let left = day.and_then(|d| d.left);
     html! {
-        section.card.today {
+        section #today .card.today {
             h2 { "Today" }
             @if let (Some(d), Some(a)) = (day, arrived) {
                 p { "Arrived " strong { (a.clock()) } @if let Some(l) = left { ", left " strong { (l.clock()) } } ". " (lateness(d)) }
@@ -65,7 +82,7 @@ pub fn page(date: Date, days: &[Workday], start: Option<TimeOfDay>) -> Html {
             h2 { "Arrival and departure" }
             @match start {
                 Some(t) => p.muted { "The day starts at " (t.clock()) ". " a href="#/settings" { "Change" } },
-                None => p.flash.warn { "Set the usual start time in " a href="#/settings" { "Settings" } " to see late arrivals." },
+                None => p.flash.warn { "Set the usual start time in " a href="#/settings" { "Settings" } " to see late arrivals from then on." },
             }
             @if recent.days > 0 {
                 p #punctuality { "Last 4 weeks: late " strong { (recent.late_days) " of " (count(recent.days, "day")) }
@@ -81,7 +98,7 @@ pub fn page(date: Date, days: &[Workday], start: Option<TimeOfDay>) -> Html {
         section.card {
             details {
                 summary { "Using two devices?" }
-                p { "Times are saved in the browser where you tap. To bring them to the browser that has your pay weeks, send the file from the first one and open it here. A day in both takes the file's times." }
+                p { "Times are saved in the browser where you tap. To bring them to the browser that has your pay weeks, send the file from the first one and open it here. It adds the days that are missing here and fills in missing times; times already here stay as they are." }
                 label.file { "Choose times file" input type="file" accept=".csv,text/csv" data-import="times"; }
             }
         }

@@ -63,9 +63,16 @@ check(true, 'the pay form says today has no departure yet');
 
 await page.clock.setFixedTime(new Date('2026-06-05T16:12:00-07:00'));
 await page.reload();
+await page.fill('input[name=note]', 'half typed');
 await page.click('button[data-action=left]');
 await page.waitForSelector('.today >> text=4:12 PM');
 check(true, 'the departure is recorded, and the arrival survived a reload');
+check(await page.inputValue('input[name=note]') === 'half typed', 'a tap leaves the half-typed pay form alone');
+await page.clock.setFixedTime(new Date('2026-06-06T07:55:00-07:00'));
+await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+await page.waitForSelector('button[data-action=arrived]');
+check(true, 'a page left open overnight offers the new day');
+await page.clock.setFixedTime(new Date('2026-06-05T16:12:00-07:00'));
 
 await page.goto(url + '#/times/new');
 await page.waitForSelector('form[data-form=workday]');
@@ -81,8 +88,10 @@ await page.click('form[data-form=workday] button[type=submit]');
 await page.waitForSelector('text=Week of 2026-06-01');
 check((await page.textContent('#punctuality')).includes('late 1 of 2 days, 12 minutes in all'), 'the Times page sums up lateness');
 check(await page.getAttribute('nav a[href="#/times"]', 'aria-current') === 'page', 'Times is in the nav and marked');
+await page.setViewportSize({ width: 360, height: 780 });
 check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth
   && [...document.querySelectorAll('.scroll')].every((e) => e.scrollWidth <= e.clientWidth)), 'the Times page fits a phone');
+await page.setViewportSize({ width: 390, height: 844 });
 await shot(page, 't3-times');
 
 await page.click('a[href="#/times/2026-06-05"] >> nth=-1');
@@ -117,7 +126,7 @@ await settings(other);
 await other.goto(url + '#/times');
 await other.waitForSelector('text=No times yet');
 await other.setInputFiles('input[data-import=times]', { name: 'times.csv', mimeType: 'text/csv', buffer: Buffer.from(text) });
-await other.waitForSelector('text=Times read for 2 days');
+await other.waitForSelector('text=2 days added');
 check(await other.isVisible('text=stayed for bath'), 'the times file opens in a second browser');
 await other.goto(url + '#/times/2026-06-04');
 await other.click('button[data-action=delete-workday]');

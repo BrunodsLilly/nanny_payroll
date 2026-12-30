@@ -143,6 +143,9 @@ fn listen() {
     let _ = win.add_event_listener_with_callback("hashchange", cb.as_ref().unchecked_ref());
     cb.forget();
 
+    // A page left open overnight still shows yesterday when the phone wakes up.
+    on("visibilitychange", |_| spawn_local(refresh_today()));
+
     on("submit", |e: Event| {
         let Some(form) = e
             .target()
@@ -448,9 +451,24 @@ async fn workday(day: &str) -> Result<Html, AppError> {
 
 /// After "Arrived now" or "Left now": show the new state where the owner tapped.
 async fn tapped(result: Result<nanny_domain::Workday, AppError>) {
-    route().await;
-    if let Err(e) = result {
-        flash_error(&e.to_string());
+    refresh_today().await;
+    match result {
+        Ok(_) => set_html("flash", ""),
+        Err(e) => flash_error(&e.to_string()),
+    }
+}
+
+/// Redraw today's card, leaving a half-typed pay form as it is.
+async fn refresh_today() {
+    let Some(card) = by_id("today") else { return };
+    if run_form().is_none() {
+        // The Times page: its table and summary change too, and it has nothing to lose.
+        return route().await;
+    }
+    let a = app();
+    if let Ok(day) = a.workday(a.today()).await {
+        card.set_outer_html(&times::today(a.today(), day.as_ref()).into_string());
+        update_preview().await;
     }
 }
 
@@ -621,9 +639,9 @@ async fn import(kind: &str, text: &str) {
     let a = app();
     if kind == "times" {
         match a.import_times(text).await {
-            Ok(n) => {
+            Ok(r) => {
                 route().await;
-                flash(views::notice(&format!("Done. Times read for {n} days.")));
+                flash(views::notice(&times::imported(&r)));
             }
             Err(e) => flash_error(&e.to_string()),
         }

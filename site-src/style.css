@@ -48,7 +48,9 @@ dl.meta dt { font-weight: 600; }
 dl.meta dd { margin: 0; }
 pre { background: #f2efe8; padding: .6rem; border-radius: 6px; overflow-x: auto; }
 /* Arrival and departure times. */
+.times { font-size: .92rem; }
 .times td, .times th { padding: .35rem .25rem; }
+.times td small { white-space: normal; }
 .times td:not(:first-child), .times a { white-space: nowrap; }
 .late { color: var(--bad); }
 .today .actions > * { min-height: 2.75rem; }

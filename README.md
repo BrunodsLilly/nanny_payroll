@@ -82,7 +82,8 @@ past 9 in a day. Days missing a time are named and left out. Nothing is filled i
 
 Times live in the browser where they were tapped and travel in the backup. To move them between
 two devices, use "Send or save the times (CSV)" on one and "Choose times file" on the other;
-days merge by date. A browser with times but no pay weeks never replaces an archived backup.
+the file adds missing days and
+fills in missing times, and times already there stay. A browser with times but no pay weeks never replaces an archived backup.
 They are not on pay statements, the employee's page or the shared Drive folder. A backup made
 before this feature leaves the times alone when restored.
 

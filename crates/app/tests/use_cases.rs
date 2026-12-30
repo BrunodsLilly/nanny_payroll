@@ -487,6 +487,19 @@ fn corrections_keep_the_agreed_start_of_that_day() {
 }
 
 #[test]
+fn a_day_recorded_with_no_start_set_never_becomes_late() {
+    let a = app();
+    block_on(a.record_workday(typed("2026-12-14", "09:00", "16:00"), None)).unwrap();
+    block_on(a.save_profile(&starting_at_8())).unwrap();
+    let monday = Date::parse("2026-12-14");
+    let d = block_on(a.record_workday(typed("2026-12-14", "09:00", "16:30"), monday)).unwrap();
+    assert_eq!(d.minutes_late(), None);
+    let own = block_on(a.export_times()).unwrap();
+    block_on(a.import_times(&own)).unwrap();
+    assert_eq!(block_on(a.workdays()).unwrap(), vec![d]);
+}
+
+#[test]
 fn a_pay_week_knows_its_recorded_hours() {
     let a = app();
     for (d, l) in [
@@ -537,14 +550,24 @@ fn times_from_the_phone_merge_by_day() {
     block_on(a.save_profile(&starting_at_8())).unwrap();
     block_on(a.record_workday(typed("2026-12-14", "08:30", "16:00"), None)).unwrap();
     block_on(a.record_workday(typed("2026-12-16", "08:00", "16:00"), None)).unwrap();
-    assert_eq!(block_on(a.import_times(&file)), Ok(2));
+    let r = block_on(a.import_times(&file)).unwrap();
+    // Monday differs: the correction made here stays, however often the file is opened.
+    let monday = Date::parse("2026-12-14").unwrap();
+    assert_eq!((r.added, r.filled, r.kept), (1, 0, vec![monday]));
     let days = block_on(a.workdays()).unwrap();
     assert_eq!(days.len(), 3);
-    // The file's arrival, this browser's departure and start.
-    assert_eq!(days[2].minutes(), Some(470));
-    assert_eq!(days[2].minutes_late(), Some(10));
+    assert_eq!(days[2].minutes_late(), Some(30));
+    let r = block_on(a.import_times(&file)).unwrap();
+    assert_eq!((r.added, r.filled), (0, 0));
+    assert_eq!(block_on(a.workdays()).unwrap(), days);
+    // A departure tapped later on the phone fills the gap here.
+    block_on(a.record_workday(typed("2026-12-17", "08:00", ""), None)).unwrap();
+    let r = block_on(a.import_times("date,arrived,left\n2026-12-17,08:00,16:00\n")).unwrap();
+    assert_eq!((r.added, r.filled, r.kept.len()), (0, 1, 0));
+    let days = block_on(a.workdays()).unwrap();
+    assert_eq!(days[0].minutes(), Some(480));
     // A file that makes no sense changes nothing.
-    assert!(block_on(a.import_times("date,left\n2026-12-16,07:00\n")).is_err());
+    assert!(block_on(a.import_times("date,arrived,left\n2026-12-20,09:00,07:00\n")).is_err());
     assert_eq!(block_on(a.workdays()).unwrap(), days);
 }
 

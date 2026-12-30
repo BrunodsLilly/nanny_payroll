@@ -17,5 +17,5 @@ pub use ports::{
 };
 pub use profile::Profile;
 pub use report::{Statement, YearReport};
-pub use service::{AppError, ImportReport, Payroll};
+pub use service::{AppError, ImportReport, Payroll, TimesImport};
 pub use tax::{MissingField, TaxForms};

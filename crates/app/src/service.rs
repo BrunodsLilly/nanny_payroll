@@ -57,6 +57,16 @@ pub struct ImportReport {
     pub years_without_tables: Vec<i32>,
 }
 
+/// What opening a times file did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TimesImport {
+    pub added: usize,
+    /// Days that were here and got a missing time from the file.
+    pub filled: usize,
+    /// Days whose times differ from the file's; the ones here were kept.
+    pub kept: Vec<Date>,
+}
+
 /// The use cases. `A` is the optional [`Archive`]; [`Payroll::new`] starts with none.
 pub struct Payroll<R, S, C, G, A = NoArchive> {
     runs: R,
@@ -363,8 +373,8 @@ impl<R: PayRunStore + WorkdayStore, S: SettingsStore, C: Clock, G: IdGenerator, 
             Some(d) => self.workday(d).await?,
             None => None,
         };
-        day.expected = match before.and_then(|b| b.expected) {
-            Some(t) => Some(t),
+        day.expected = match before {
+            Some(b) => b.expected,
             None => self.profile().await?.usual_start,
         };
         self.put_workday(day, editing).await
@@ -403,33 +413,54 @@ impl<R: PayRunStore + WorkdayStore, S: SettingsStore, C: Clock, G: IdGenerator, 
         Ok(times::to_csv(&self.sorted_workdays().await?))
     }
 
-    /// Add days from a times CSV, say from the phone used at the door. A day that is here too
-    /// takes the file's times where the file has them. Returns how many days the file held.
-    pub async fn import_times(&self, text: &str) -> Result<usize> {
+    /// Add days from a times CSV, say from the phone used at the door. The file always holds every
+    /// day, so opening a newer one must not undo corrections made here: it adds days and fills
+    /// in missing times, and what is already here stays.
+    pub async fn import_times(&self, text: &str) -> Result<TimesImport> {
         let rows = times::parse(text).map_err(AppError::BadFile)?;
         let usual = self.profile().await?.usual_start;
         let mut days = self.runs.workdays().await?;
-        let count = rows.len();
+        let mut report = TimesImport::default();
         for row in rows {
-            let here = days.iter().position(|d| d.date == row.date);
-            let old = here.map(|i| days.swap_remove(i));
-            let o = old.as_ref();
-            let day = Workday {
-                date: row.date,
-                arrived: row.arrived.or(o.and_then(|d| d.arrived)),
-                left: row.left.or(o.and_then(|d| d.left)),
-                expected: row.expected.or(o.and_then(|d| d.expected)).or(usual),
-                note: match o {
-                    Some(d) if row.note.is_empty() => d.note.clone(),
-                    _ => row.note,
-                },
+            let date = row.date;
+            let day = match days.iter().position(|d| d.date == date) {
+                None => {
+                    report.added += 1;
+                    Workday {
+                        expected: row.expected.or(usual),
+                        ..row
+                    }
+                }
+                Some(i) => {
+                    let here = days.swap_remove(i);
+                    let differs = |a: Option<TimeOfDay>, b: Option<TimeOfDay>| {
+                        a.is_some() && b.is_some() && a != b
+                    };
+                    if differs(row.arrived, here.arrived) || differs(row.left, here.left) {
+                        report.kept.push(date);
+                    }
+                    let merged = Workday {
+                        arrived: here.arrived.or(row.arrived),
+                        left: here.left.or(row.left),
+                        note: if here.note.is_empty() {
+                            row.note
+                        } else {
+                            here.note.clone()
+                        },
+                        ..here
+                    };
+                    let had = (here.arrived, here.left);
+                    report.filled += usize::from((merged.arrived, merged.left) != had);
+                    merged
+                }
             };
             day.validate()
-                .map_err(|e| AppError::BadFile(format!("{}: {e}", day.date)))?;
+                .map_err(|e| AppError::BadFile(format!("{date}: {e}")))?;
             days.push(day);
         }
+        report.kept.sort_unstable();
         self.save_workdays(days).await?;
-        Ok(count)
+        Ok(report)
     }
 
     /// Store the days and refresh the archived backup, unless this browser has no pay weeks (see
