@@ -245,7 +245,7 @@ fn s(v: &[&str]) -> Vec<String> {
 fn settings_save_refreshes_the_whole_archive() {
     let (a, rec) = archived();
     block_on(a.save_profile(&profile())).unwrap();
-    assert_eq!(rec.take(), s(&["backup 0 runs"]));
+    assert_eq!(rec.take(), s(&[]), "nothing to back up yet");
     block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
     rec.take();
     block_on(a.save_profile(&profile())).unwrap();
@@ -369,6 +369,19 @@ fn sync_archive_writes_every_year() {
             "backup 1 runs"
         ])
     );
+}
+
+#[test]
+fn an_app_with_no_pay_weeks_leaves_the_archived_backup_alone() {
+    let (a, rec) = archived();
+    block_on(a.sync_archive()).unwrap();
+    block_on(a.save_profile(&profile())).unwrap();
+    assert_eq!(rec.take(), s(&[]), "an empty browser must not replace it");
+    // Deleting the last week is the owner's own doing, so that is written.
+    let r = block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    rec.take();
+    block_on(a.delete(&r.id)).unwrap();
+    assert!(rec.take().contains(&"backup 0 runs".to_string()));
 }
 
 #[test]

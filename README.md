@@ -119,7 +119,9 @@ Without a client id the Settings page has no Drive section and the site makes no
 after loading. IndexedDB stays the store of record; Drive is a mirror.
 
 When it is on, these files, and nothing else, go to a folder "Nanny payroll" in the owner's own
-Google Drive, and are kept current after each change:
+Google Drive, and are kept current after each change. A browser with no pay weeks writes no backup,
+so connecting from a new one never replaces the backup with an empty one; connect from the browser
+that has the payroll (a new browser that has recorded even one week does replace it):
 
 - `nanny-payroll-backup.json`: the backup file (the same format as Backup > Download);
 - `<year>/Pay statements/<pay date> <run id>.html` and `.pdf`: each pay statement, as

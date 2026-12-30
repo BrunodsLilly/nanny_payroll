@@ -232,16 +232,16 @@ check(authRequests[0]?.origin + authRequests[0]?.pathname === 'https://accounts.
   && /^[0-9a-f]{32}$/.test(auth.get('state') || ''), 'sign-in request has the client id, redirect, token flow, drive.file scope and a random state');
 check(page.url() === url + '#/settings', 'the token is not in the URL after connecting');
 check(await page.isVisible('text=Google Drive connected'), 'page says Drive is connected');
-const rootFolder = drive.one('root');
-check(rootFolder?.name === 'Nanny payroll' && rootFolder.mimeType === 'application/vnd.google-apps.folder'
-  && rootFolder.parents.length === 0, 'folder "Nanny payroll" created');
-check(drive.one('file:backup')?.parents[0] === rootFolder?.id, 'backup written on connect');
+check(!drive.one('file:backup'), 'a browser with no pay weeks writes no backup on connect');
 
 // 3. Record a week: the six files, and her copy in a folder of its own.
 const runId = await recordWeek('2026-06-05', '40');
 await until('statement uploaded', () => drive.one(`file:statement/${runId}`)?.content);
 await page.goto(url + '#/settings');
 await allSaved();
+const rootFolder = drive.one('root');
+check(rootFolder?.name === 'Nanny payroll' && rootFolder.mimeType === 'application/vnd.google-apps.folder'
+  && rootFolder.parents.length === 0, 'folder "Nanny payroll" created');
 const y2026 = drive.one('folder:2026');
 const statements = drive.one('folder:2026/Pay statements');
 check(y2026?.name === '2026' && y2026.parents[0] === rootFolder.id, 'folder 2026 inside "Nanny payroll"');
@@ -294,6 +294,26 @@ herFolder.shared.pop();
 rootFolder.shared = [{ type: 'user', role: 'reader', emailAddress: 'her@example.com' }];
 await access('settings warns when the owner\'s own folder is shared', 'Your own folder “Nanny payroll” is shared');
 rootFolder.shared = [];
+
+// 3c. Another browser with no pay weeks connects: the backup stays.
+const bare = await browser.newContext();
+await bare.route('**/*', (r) => (r.request().url().startsWith(url) ? r.continue() : r.abort()));
+await bare.route('https://www.googleapis.com/**', googleApis);
+await bare.route('https://accounts.google.com/**', accountsGoogle);
+const phone = await bare.newPage();
+const uploadsThen = drive.uploads;
+await phone.goto(url + '#/settings');
+await phone.click('#drive >> text=Connect Google Drive');
+await phone.waitForSelector('#drive >> text=Connected.');
+check(await phone.isVisible('text=This browser has no pay weeks yet'), 'an empty browser says it saves no backup');
+await phone.fill('input[name=hourly_rate]', '25');
+await phone.click('text=Save settings');
+await phone.waitForSelector('#run-form');
+await phone.waitForTimeout(500);
+check(drive.uploads === uploadsThen && JSON.parse(drive.one('file:backup').content).runs.length === 1,
+  'and the backup in Drive keeps its week');
+await bare.close();
+drive.issued.pop();
 
 // 4. Delete the week: its statement goes.
 await page.goto(url + `#/run/${runId}`);

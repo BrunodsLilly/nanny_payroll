@@ -184,9 +184,12 @@ impl Drive {
                 self.expires_at
                     .set(js_sys::Date::now() + expires_in * 1000.0 - EXPIRY_MARGIN_MS);
                 self.store().set_token(Some(token));
-                crate::flash(crate::views::notice(
-                    "Google Drive connected. Your files are being saved to the folder “Nanny payroll”.",
-                ));
+                let empty = crate::app().history().await.is_ok_and(|r| r.is_empty());
+                crate::flash(crate::views::notice(if empty {
+                    "Google Drive connected. This browser has no pay weeks yet, so a backup already in your Drive stays as it is."
+                } else {
+                    "Google Drive connected. Your files are being saved to the folder “Nanny payroll”."
+                }));
                 self.sync(false).await;
             }
         }
