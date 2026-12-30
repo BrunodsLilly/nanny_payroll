@@ -2,8 +2,10 @@
 //! backup, so a backup downloaded from the site can be read and updated here and restored there.
 
 use nanny_app::backup::{FORMAT, VERSION};
-use nanny_app::{Backup, Clock, IdGenerator, PayRunStore, Profile, SettingsStore, StoreError};
-use nanny_domain::{Date, PayRun};
+use nanny_app::{
+    Backup, Clock, IdGenerator, PayRunStore, Profile, SettingsStore, StoreError, WorkdayStore,
+};
+use nanny_domain::{Date, PayRun, Workday};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,6 +28,7 @@ impl FileStore {
                 exported_on: SystemClock.today(),
                 profile: Profile::default(),
                 runs: Vec::new(),
+                workdays: None,
             }),
             Err(e) => Err(StoreError(format!("{}: {e}", self.path.display()))),
         }
@@ -64,6 +67,18 @@ impl PayRunStore for FileStore {
     async fn replace_all(&self, runs: &[PayRun]) -> Result<(), StoreError> {
         let mut b = self.read()?;
         b.runs = runs.to_vec();
+        self.write(b)
+    }
+}
+
+impl WorkdayStore for FileStore {
+    async fn workdays(&self) -> Result<Vec<Workday>, StoreError> {
+        Ok(self.read()?.workdays.unwrap_or_default())
+    }
+
+    async fn save_workdays(&self, days: &[Workday]) -> Result<(), StoreError> {
+        let mut b = self.read()?;
+        b.workdays = Some(days.to_vec());
         self.write(b)
     }
 }

@@ -13,7 +13,7 @@ Not tax, legal or payroll advice.
             driving adapters                       driven adapters
   web (wasm, Maud HTML)  cli (terminal)     store-indexeddb   store-memory   cli file store
                \           /                          \            |            /
-                \         /                    ports: PayRunStore, SettingsStore,
+                \         /                    ports: PayRunStore, WorkdayStore, SettingsStore,
                  app: use cases  -------------->       Clock, IdGenerator (async storage)
                        |
                  domain: cents, hours, tax tables as data, weekly pay, year summaries
@@ -54,7 +54,7 @@ python3 -m http.server -d site 8000     # http://localhost:8000
 
 With Nix, `nix develop` gives a shell with all of these tools at the pinned versions, so skip the first two commands.
 
-Pages: Pay (live preview, then save), History, a printable California pay statement per week
+Pages: Pay (live preview, then save), Times (arrivals and departures), History, a printable California pay statement per week
 (with paid sick leave accrued, used and available, and a "Download PDF" button), Year (quarters,
 EDD and IRS totals, W-2 boxes), Downloads (PDFs and CSV per year), Settings, Backup (download a
 JSON backup, restore one, import past weeks from CSV).
@@ -67,6 +67,24 @@ uses, and only after you connect it. All `*.github.io` project sites of one acco
 origin, so the deployed site lives on its own address instead: S3 behind CloudFront, uploaded from
 `master` by `.github/workflows/site.yml` (set up in `infra/README.md`). Until that is set up the
 workflow deploys to GitHub Pages; afterwards the Pages address shows a notice that the site moved.
+
+## Arrival and departure times
+
+The Pay and Times pages open with a card for today: "Arrived now", then "Left now", each one tap.
+The Times page lists the days by week, with lateness measured from the "Usual start time" in
+Settings and a summary of the last 4 weeks. Any day can be corrected, added by hand or deleted.
+Each day keeps the start time agreed when it was recorded, so changing the setting never
+rewrites past days. A second tap never moves a recorded time.
+
+On the Pay page, the recorded times of the pay period are added up (minutes first, then rounded
+up to a hundredth of an hour) and "Use these hours" copies them into the form, with the hours
+past 9 in a day. Days missing a time are named and left out. Nothing is filled in by itself.
+
+Times live in the browser where they were tapped and travel in the backup. To move them between
+two devices, use "Send or save the times (CSV)" on one and "Choose times file" on the other;
+days merge by date. A browser with times but no pay weeks never replaces an archived backup.
+They are not on pay statements, the employee's page or the shared Drive folder. A backup made
+before this feature leaves the times alone when restored.
 
 ## PDF downloads
 

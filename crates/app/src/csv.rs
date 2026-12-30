@@ -91,7 +91,7 @@ pub fn parse(text: &str) -> Result<Vec<CsvRow>, String> {
 }
 
 /// Split one CSV line, honouring double quotes.
-fn split(line: &str) -> Vec<String> {
+pub(crate) fn split(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;

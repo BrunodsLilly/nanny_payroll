@@ -68,6 +68,7 @@ jobs:
           npx playwright install --with-deps chromium
           SITE=site-off node site.test.mjs
           node site.test.mjs
+          node times.test.mjs
           node drive.test.mjs
           node cloud.test.mjs
       - name: Infra (type check and a run under Pulumi mocks; no AWS)

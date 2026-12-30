@@ -63,6 +63,22 @@ impl Date {
         Date::new(i32::try_from(y).ok()?, m, d)
     }
 
+    /// Days after Monday, 0 to 6.
+    fn weekday_index(&self) -> i64 {
+        // 1970-01-01 was a Thursday.
+        (self.days_since_epoch() + 3).rem_euclid(7)
+    }
+
+    /// `Mon` to `Sun`.
+    pub fn weekday(&self) -> &'static str {
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][self.weekday_index() as usize]
+    }
+
+    /// The Monday of this date's week.
+    pub fn monday(&self) -> Date {
+        self.add_days(-self.weekday_index()).unwrap_or(*self)
+    }
+
     /// Calendar quarter, 1 to 4.
     pub fn quarter(&self) -> u8 {
         (self.month - 1) / 3 + 1
@@ -141,6 +157,16 @@ mod tests {
                 n
             );
         }
+    }
+
+    #[test]
+    fn weekdays() {
+        let d = |s| Date::parse(s).unwrap();
+        assert_eq!(d("1970-01-01").weekday(), "Thu");
+        assert_eq!(d("2026-12-30").weekday(), "Wed");
+        assert_eq!(d("1969-12-28").weekday(), "Sun");
+        assert_eq!(d("2027-01-03").monday(), d("2026-12-28"));
+        assert_eq!(d("2026-12-28").monday(), d("2026-12-28"));
     }
 
     #[test]

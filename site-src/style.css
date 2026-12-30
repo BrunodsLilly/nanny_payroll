@@ -17,7 +17,7 @@ label { display: flex; flex-direction: column; gap: .25rem; font-weight: 600; fo
 label small { font-weight: 400; color: var(--muted); }
 label.check { flex-direction: row; align-items: center; font-weight: 400; margin: .3rem 0; }
 label.file { display: inline-flex; font-weight: 400; margin: .3rem 0 .8rem; }
-input[type=text], input[type=date], input[type=number] { font: inherit; padding: .5rem .6rem; border: 1px solid #c9c4b8; border-radius: 6px; background: #fff; width: 100%; }
+input[type=text], input[type=date], input[type=time], input[type=number] { font: inherit; padding: .5rem .6rem; border: 1px solid #c9c4b8; border-radius: 6px; background: #fff; width: 100%; }
 input:focus, button:focus, a:focus { outline: 3px solid #8fc1a9; outline-offset: 1px; }
 fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 1rem; padding: .75rem 1rem; }
 legend { font-weight: 700; padding: 0 .3rem; }
@@ -47,6 +47,13 @@ dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem
 dl.meta dt { font-weight: 600; }
 dl.meta dd { margin: 0; }
 pre { background: #f2efe8; padding: .6rem; border-radius: 6px; overflow-x: auto; }
+/* Arrival and departure times. */
+.times td, .times th { padding: .35rem .25rem; }
+.times td:not(:first-child), .times a { white-space: nowrap; }
+.late { color: var(--bad); }
+.today .actions > * { min-height: 2.75rem; }
+button.small { font-size: .9rem; padding: .3rem .7rem; }
+
 /* The employer's frame or the employee's: the page sets data-view once it knows which. */
 body:not([data-view]) header > *, body:not([data-view]) footer { visibility: hidden; }
 body:not([data-view="hers"]) .for-her, body[data-view="hers"] .for-owner { display: none; }

@@ -11,6 +11,7 @@ mod downloads;
 mod drive;
 mod forms;
 mod platform;
+mod times;
 mod views;
 
 use cloud::{CloudBlobs, Space};
@@ -18,7 +19,7 @@ use drive::{Drive, DriveBlobs};
 use maud::Html;
 use nanny_app::{AppError, Payroll};
 use nanny_archive_files::{FilesArchive, NannyArchive, SharedArchive};
-use nanny_domain::{WeekInput, years_with_runs};
+use nanny_domain::{Date, WeekInput, years_with_runs};
 use nanny_render::HtmlRenderer;
 use nanny_render_pdf::PdfRenderer;
 use nanny_store_indexeddb::IndexedDbStore;
@@ -155,6 +156,7 @@ fn listen() {
             match kind.as_str() {
                 "run" => save_run(&form).await,
                 "settings" => save_settings(&form).await,
+                "workday" => save_workday(&form).await,
                 "cloud-recover" => cloud_recover(&form).await,
                 "cloud-confirm" => cloud_confirm(&form).await,
                 _ => {}
@@ -183,6 +185,9 @@ fn listen() {
         };
         let action = el.get_attribute("data-action").unwrap_or_default();
         let id = el.get_attribute("data-id").unwrap_or_default();
+        if action == "use-times" {
+            return use_times(&el);
+        }
         let year = el
             .get_attribute("data-year")
             .and_then(|y| y.parse::<i32>().ok());
@@ -214,6 +219,10 @@ fn listen() {
                 }
                 "export" => export().await,
                 "delete" => delete(&id).await,
+                "arrived" => tapped(app().arrived(platform::now()).await).await,
+                "left" => tapped(app().left(platform::now()).await).await,
+                "delete-workday" => delete_workday(&id).await,
+                "share-times" => share_times().await,
                 "drive-connect" => {
                     if let Some(d) = drive::drive() {
                         d.connect();
@@ -353,6 +362,8 @@ async fn route() {
         _ if hers && !on_her_page => mine(None, None).await,
         [""] => home().await,
         ["history"] => history().await,
+        ["times"] => times_page().await,
+        ["times", day] => workday(day).await,
         ["settings"] => app()
             .profile()
             .await
@@ -403,7 +414,8 @@ async fn home() -> Result<Html, AppError> {
         pay_date: a.today(),
         ..WeekInput::default()
     };
-    let page = maud::html! { (views::run_form(&input, None, &profile)) (views::recent(&runs)) };
+    let today = a.workday(a.today()).await?;
+    let page = maud::html! { (times::today(a.today(), today.as_ref())) (views::run_form(&input, None, &profile)) (views::recent(&runs)) };
     Ok(page)
 }
 
@@ -417,6 +429,82 @@ async fn edit(id: &str) -> Result<Html, AppError> {
 async fn history() -> Result<Html, AppError> {
     let runs = app().history().await?;
     Ok(views::history(&runs, &years_with_runs(&runs)))
+}
+
+async fn times_page() -> Result<Html, AppError> {
+    let a = app();
+    let start = a.profile().await?.usual_start;
+    Ok(times::page(a.today(), &a.workdays().await?, start))
+}
+
+/// `#/times/<date>` corrects that day, or adds it; `#/times/new` starts from today's date.
+async fn workday(day: &str) -> Result<Html, AppError> {
+    let a = app();
+    match Date::parse(day) {
+        Some(d) => Ok(times::day_form(d, a.workday(d).await?.as_ref())),
+        None => Ok(times::day_form(a.today(), None)),
+    }
+}
+
+/// After "Arrived now" or "Left now": show the new state where the owner tapped.
+async fn tapped(result: Result<nanny_domain::Workday, AppError>) {
+    route().await;
+    if let Err(e) = result {
+        flash_error(&e.to_string());
+    }
+}
+
+async fn save_workday(form: &HtmlFormElement) {
+    let Some(f) = forms::Fields::of(form) else {
+        return;
+    };
+    let (day, editing) = match forms::workday(&f) {
+        Ok(d) => d,
+        Err(msg) => return flash_error(&msg),
+    };
+    match app().record_workday(day, editing).await {
+        Ok(_) => go("#/times"),
+        Err(e) => flash_error(&e.to_string()),
+    }
+}
+
+async fn delete_workday(date: &str) {
+    let Some(date) = Date::parse(date) else {
+        return;
+    };
+    if !confirm("Delete this day's times?") {
+        return;
+    }
+    match app().delete_workday(date).await {
+        Ok(()) => go("#/times"),
+        Err(e) => flash_error(&e.to_string()),
+    }
+}
+
+async fn share_times() {
+    match app().export_times().await {
+        Ok(csv) => {
+            let name = format!("Arrival times {}.csv", app().today());
+            platform::share_or_download(&name, csv.as_bytes(), "text/csv").await;
+        }
+        Err(e) => flash_error(&e.to_string()),
+    }
+}
+
+/// Copy the recorded hours, carried by the button, into the pay form.
+fn use_times(button: &web_sys::Element) {
+    let Some(form) = run_form() else { return };
+    for (field, data) in [("hours", "data-hours"), ("daily_overtime", "data-overtime")] {
+        let input = form
+            .query_selector(&format!("input[name={field}]"))
+            .ok()
+            .flatten()
+            .and_then(|i| i.dyn_into::<HtmlInputElement>().ok());
+        if let (Some(i), Some(v)) = (input, button.get_attribute(data)) {
+            i.set_value(&v);
+        }
+    }
+    spawn_local(update_preview());
 }
 
 async fn statement(id: &str) -> Result<Html, AppError> {
@@ -443,6 +531,13 @@ async fn update_preview() {
     let Some(f) = forms::Fields::of(&form) else {
         return;
     };
+    // The hint needs only the dates, so it shows before any hours are entered.
+    let hint = match forms::week_dates(&f) {
+        Ok(input) => app().worked_time(&input).await.ok(),
+        Err(_) => None,
+    };
+    let hint = hint.map(|t| times::hint(&t).into_string());
+    set_html("times-hint", &hint.unwrap_or_default());
     let editing = f.text("id");
     let editing = (!editing.is_empty()).then_some(editing);
     let html = match forms::week(&f) {
@@ -524,6 +619,16 @@ async fn export() {
 
 async fn import(kind: &str, text: &str) {
     let a = app();
+    if kind == "times" {
+        match a.import_times(text).await {
+            Ok(n) => {
+                route().await;
+                flash(views::notice(&format!("Done. Times read for {n} days.")));
+            }
+            Err(e) => flash_error(&e.to_string()),
+        }
+        return;
+    }
     let result = match kind {
         "backup" => {
             if !confirm(

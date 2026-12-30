@@ -1,7 +1,7 @@
 //! The backup file: everything, as versioned JSON the owner keeps.
 
 use crate::profile::Profile;
-use nanny_domain::{Date, PayRun};
+use nanny_domain::{Date, PayRun, Workday};
 use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "nanny-payroll-backup";
@@ -14,6 +14,10 @@ pub struct Backup {
     pub exported_on: Date,
     pub profile: Profile,
     pub runs: Vec<PayRun>,
+    /// Arrival and departure times. `None` in backups from before the app kept them, which is
+    /// not the same as none recorded: restoring such a backup leaves the times alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workdays: Option<Vec<Workday>>,
 }
 
 impl Backup {

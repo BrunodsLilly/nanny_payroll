@@ -123,6 +123,7 @@ pub fn tax_profile() -> Profile {
         employee_ssn_last4: nanny_domain::SsnLast4::parse("0000"),
         employer_state_id: nanny_domain::EddAccount::parse("00000000"),
         employee_lives_in: false,
+        usual_start: None,
     }
 }
 

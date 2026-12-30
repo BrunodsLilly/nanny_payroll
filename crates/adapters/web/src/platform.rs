@@ -1,7 +1,7 @@
 //! Browser adapters for the clock and id ports, and small DOM helpers.
 
 use nanny_app::{Clock, IdGenerator};
-use nanny_domain::Date;
+use nanny_domain::{Date, TimeOfDay};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, Window};
 
@@ -17,6 +17,13 @@ impl Clock for BrowserClock {
         )
         .expect("the browser gives a valid date")
     }
+}
+
+/// The local time of day, to the minute.
+pub fn now() -> TimeOfDay {
+    let d = js_sys::Date::new_0();
+    TimeOfDay::new(d.get_hours() as u8, d.get_minutes() as u8)
+        .expect("the browser gives a valid time")
 }
 
 /// Time-ordered ids with a random tail: `r-<ms base36>-<random base36>`.
