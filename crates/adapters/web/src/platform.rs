@@ -117,9 +117,14 @@ pub async fn share_or_download(filename: &str, bytes: &[u8], mime: &str) {
         }
         let share: Function = Reflect::get(&nav, &"share".into()).ok()?.dyn_into().ok()?;
         let p: js_sys::Promise = share.call1(&nav, &data).ok()?.dyn_into().ok()?;
-        // A cancelled share sheet is still "handled": don't also download.
-        let _ = wasm_bindgen_futures::JsFuture::from(p).await;
-        Some(())
+        match wasm_bindgen_futures::JsFuture::from(p).await {
+            Ok(_) => Some(()),
+            // A cancelled share sheet is still "handled": don't also download. Any other refusal
+            // (the phone took too long, or doesn't allow it) falls back to a download.
+            Err(e) => {
+                (Reflect::get(&e, &"name".into()).ok()?.as_string()? == "AbortError").then_some(())
+            }
+        }
     };
     if shared.await.is_none() {
         download_bytes(filename, bytes, mime);

@@ -79,6 +79,17 @@ impl Config {
         )
     }
 
+    /// Cognito's page that adds a passkey (Face ID, fingerprint) to the account signed in there,
+    /// then comes back to `redirect`.
+    pub fn passkey_url(&self, redirect: &str) -> String {
+        format!(
+            "{}/passkeys/add?client_id={}&redirect_uri={}",
+            self.domain,
+            enc(self.client_id),
+            enc(redirect)
+        )
+    }
+
     /// The hosts the page may call for the cloud copy.
     pub fn allows(&self, url: &str) -> bool {
         [self.api, self.domain]
@@ -159,6 +170,13 @@ impl Role {
 /// The employee's link: her page, with her key in the fragment (never sent to any server).
 pub fn her_link(page: &str, key: &Key) -> String {
     format!("{page}#/mine?key={}", key.to_link_text())
+}
+
+/// A text message to start about one statement. No number: her phone asks who to send it to, so
+/// the app never needs one.
+pub fn question_link(date: &str) -> String {
+    let body = format!("Hi! I have a question about my pay for {date}.");
+    format!("sms:?&body={}", enc(&body))
 }
 
 /// The key in a `#/mine?key=…` fragment, if that is what the fragment is.
@@ -275,6 +293,18 @@ mod tests {
         assert!(c.allows("https://auth.test.example/oauth2/token"));
         assert!(!c.allows("https://api.test.example.evil/v1"));
         assert!(!c.allows("https://www.googleapis.com/drive"));
+    }
+
+    #[test]
+    fn passkey_and_question_links() {
+        assert_eq!(
+            cfg().passkey_url("https://s/"),
+            "https://auth.test.example/passkeys/add?client_id=client123&redirect_uri=https%3A%2F%2Fs%2F"
+        );
+        assert_eq!(
+            question_link("June 26"),
+            "sms:?&body=Hi%21%20I%20have%20a%20question%20about%20my%20pay%20for%20June%2026."
+        );
     }
 
     #[test]

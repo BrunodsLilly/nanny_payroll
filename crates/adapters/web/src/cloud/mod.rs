@@ -4,8 +4,9 @@
 //! `NANNY_COGNITO_CLIENT_ID` at compile time); without them no code here runs.
 //!
 //! Sign-in is Cognito's managed login, authorization code with PKCE, by full-page redirect. The
-//! access token lives in memory; the refresh token in `sessionStorage` (it survives a reload in
-//! this tab, not a new tab). The PKCE verifier, `state` and the page to come back to also wait in
+//! access token lives in memory; the owner's refresh token in `sessionStorage` (it survives a
+//! reload in this tab, not a new tab), and the employee's in `localStorage`, so her phone stays
+//! signed in (until Cognito's limit, 30 days) and she doesn't sign in at every visit. The PKCE verifier, `state` and the page to come back to also wait in
 //! `sessionStorage` across the redirect.
 //!
 //! Keys: the owner key and her key are random, kept in IndexedDB. The owner's browser holds both
@@ -25,16 +26,18 @@ use logic::{CodeAnswer, Config, Role, TokenAnswer};
 use maud::Html;
 use nanny_app::{BlobError, BlobStore};
 use nanny_archive_files::{
-    EncryptingBlobs, JSON, NannyIndex, NannyYears, index_key, nanny_statement_key, open_file,
+    EncryptingBlobs, JSON, NannyIndex, NannyYears, index_key, layout, nanny_statement_key,
+    open_file, w2_key,
 };
 use nanny_blob_api::{ApiStore, SyncError, TokenSource};
 use nanny_crypto::{Key, Random, RecoveryCode, b64url, object_id};
+use nanny_domain::Date;
 use nanny_http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method};
 use nanny_store_indexeddb::IndexedDbStore;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use view::{CloudView, MineView};
+use view::{CloudView, MineView, TaxFormYear};
 use wasm_bindgen_futures::spawn_local;
 
 /// IndexedDB settings keys. Keys are stored as base64url text.
@@ -45,6 +48,8 @@ const VERIFIER: &str = "nanny-cloud-pkce";
 const STATE: &str = "nanny-cloud-state";
 const RETURN: &str = "nanny-cloud-return";
 const REFRESH: &str = "nanny-cloud-refresh";
+/// localStorage: she answered the Face ID offer on this phone.
+const PASSKEY_ANSWERED: &str = "nanny-passkey-answered";
 /// The owner space's object holding her key, sealed under the owner key.
 const KEYS: &str = "keys";
 /// Treat the access token as expired this long before Cognito says.
@@ -116,6 +121,11 @@ fn session() -> Option<web_sys::Storage> {
     window().session_storage().ok().flatten()
 }
 
+/// Only for the employee's phone: see the module's notes on the refresh token.
+fn local() -> Option<web_sys::Storage> {
+    window().local_storage().ok().flatten()
+}
+
 impl Tokens {
     fn set(&self, answer: &TokenAnswer) {
         let mut s = self.state.borrow_mut();
@@ -123,14 +133,16 @@ impl Tokens {
         s.expires_at =
             js_sys::Date::now() + f64::from(answer.expires_in) * 1000.0 - EXPIRY_MARGIN_MS;
         s.groups = logic::groups(&answer.access_token);
-        if let (Some(r), Some(st)) = (&answer.refresh_token, session()) {
+        let hers = Role::of(&s.groups) == Role::Reader;
+        let store = if hers { local() } else { session() };
+        if let (Some(r), Some(st)) = (&answer.refresh_token, store) {
             let _ = st.set_item(REFRESH, r);
         }
     }
 
     fn clear(&self) {
         *self.state.borrow_mut() = TokenState::default();
-        if let Some(st) = session() {
+        for st in [session(), local()].into_iter().flatten() {
             let _ = st.remove_item(REFRESH);
         }
     }
@@ -163,9 +175,14 @@ impl Tokens {
             .map_err(|e| SyncError::Refused(res.status, format!("bad sign-in answer: {e}")))
     }
 
-    /// After a reload: a new access token from the session's refresh token, if there is one.
+    /// After a reload: a new access token from the kept refresh token, if there is one. Only a
+    /// refusal forgets it; being offline does not sign anyone out.
     async fn resume(&self) -> bool {
-        let Some(refresh) = session().and_then(|s| s.get_item(REFRESH).ok().flatten()) else {
+        let kept = [session(), local()]
+            .into_iter()
+            .flatten()
+            .find_map(|s| s.get_item(REFRESH).ok().flatten());
+        let Some(refresh) = kept else {
             return false;
         };
         match self.post_form(self.cfg.refresh_form(&refresh)).await {
@@ -173,8 +190,10 @@ impl Tokens {
                 self.set(&a);
                 true
             }
-            Err(_) => {
-                self.clear();
+            Err(e) => {
+                if matches!(e, SyncError::SignIn) {
+                    self.clear();
+                }
                 false
             }
         }
@@ -225,6 +244,8 @@ pub struct Cloud {
     proposed: RefCell<Option<(Key, Key)>>,
     batching: Cell<bool>,
     last_error: RefCell<Option<String>>,
+    /// Signed in on this page load, so Cognito's own session is fresh enough to add a passkey.
+    just_signed_in: Cell<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,6 +282,7 @@ impl Cloud {
             proposed: RefCell::new(None),
             batching: Cell::new(false),
             last_error: RefCell::new(None),
+            just_signed_in: Cell::new(false),
             db,
         });
         let owner = cloud.load_key(OWNER_KEY).await;
@@ -378,7 +400,10 @@ impl Cloud {
             .post_form(self.cfg.code_form(&code.0, &page_url(), &code.1))
             .await
         {
-            Ok(a) => self.tokens.set(&a),
+            Ok(a) => {
+                self.tokens.set(&a);
+                self.just_signed_in.set(true);
+            }
             Err(e) => return crate::flash_error(&format!("Not signed in: {e}")),
         }
         crate::route().await;
@@ -538,6 +563,32 @@ impl Cloud {
         self.nanny_space().is_some()
     }
 
+    /// The owner's browser holds her key too; hers holds only that one.
+    pub fn has_owner_key(&self) -> bool {
+        self.owner_space().is_some()
+    }
+
+    /// To Cognito's page that adds Face ID or a fingerprint to her account, and back.
+    pub fn add_passkey(&self) {
+        self.passkey_answered();
+        let _ = window()
+            .location()
+            .assign(&self.cfg.passkey_url(&page_url()));
+    }
+
+    pub fn passkey_answered(&self) {
+        self.just_signed_in.set(false);
+        if let Some(st) = local() {
+            let _ = st.set_item(PASSKEY_ANSWERED, "yes");
+        }
+    }
+
+    fn offers_passkey(&self) -> bool {
+        self.just_signed_in.get()
+            && self.tokens.role() == Some(Role::Reader)
+            && local().is_some_and(|s| s.get_item(PASSKEY_ANSWERED).ok().flatten().is_none())
+    }
+
     /// Save the key from her link.
     pub async fn take_her_key(&self, key: Key) -> Result<(), String> {
         self.save_key(NANNY_KEY, &key).await?;
@@ -563,8 +614,22 @@ impl Cloud {
         Ok(Some((h.name, body)))
     }
 
-    /// Her page for `year` (the newest when `None`).
-    pub async fn mine(&self, year: Option<i32>) -> Result<Html, String> {
+    async fn her_index(&self, year: i32) -> Result<Option<NannyIndex>, String> {
+        match self.read_hers(&index_key(year)).await? {
+            Some((_, b)) => serde_json::from_slice(&b)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
+    }
+
+    /// Her page for `year` (the newest when `None`), or one statement of it.
+    pub async fn mine(
+        &self,
+        year: Option<i32>,
+        statement: Option<&str>,
+        today: Date,
+    ) -> Result<Html, String> {
         if !self.has_her_key() {
             return Ok(view::mine(&MineView::NoKey));
         }
@@ -573,6 +638,15 @@ impl Cloud {
             Some(Role::Neither) => return Ok(view::mine(&MineView::NotAllowed)),
             _ => {}
         }
+        if let (Some(y), Some(id)) = (year, statement)
+            && let Some(index) = self.her_index(y).await?
+            && let Some(entry) = index
+                .statements
+                .iter()
+                .find(|e| layout::safe(&e.run_id) == id)
+        {
+            return Ok(view::mine(&MineView::Statement { year: y, entry }));
+        }
         let years: NannyYears = match self.read_hers(nanny_archive_files::YEARS_KEY).await? {
             Some((_, b)) => serde_json::from_slice(&b).map_err(|e| e.to_string())?,
             None => NannyYears::default(),
@@ -580,25 +654,50 @@ impl Cloud {
         let Some(y) = year.or_else(|| years.years.first().copied()) else {
             return Ok(view::mine(&MineView::Empty));
         };
-        let Some((_, b)) = self.read_hers(&index_key(y)).await? else {
+        let Some(index) = self.her_index(y).await? else {
             return Ok(view::mine(&MineView::Empty));
         };
-        let index: NannyIndex = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+        // Every finished year's W-2, whichever year is showing: in January the page opens on the
+        // new year, and last year's form is what she comes for.
+        let mut tax_forms = Vec::new();
+        for &n in years.years.iter().filter(|n| **n < today.year) {
+            let ready = if n == y {
+                index.w2
+            } else {
+                self.her_index(n).await?.is_some_and(|i| i.w2)
+            };
+            tax_forms.push(TaxFormYear { year: n, ready });
+        }
         Ok(view::mine(&MineView::Year {
             index: &index,
             years: &years.years,
+            tax_forms: &tax_forms,
+            offer_passkey: self.offers_passkey(),
         }))
     }
 
-    /// Download one of her statements.
-    pub async fn download_hers(&self, run_id: &str) -> Result<(), String> {
-        let (name, pdf) = self
-            .read_hers(&nanny_statement_key(run_id))
-            .await?
-            .ok_or("That statement is not in the cloud.")?;
+    /// Hand her one of her files.
+    async fn offer_hers(&self, logical: &str, missing: &str) -> Result<(), String> {
+        let (name, pdf) = self.read_hers(logical).await?.ok_or(missing)?;
         let file = name.rsplit('/').next().unwrap_or("statement.pdf");
         crate::platform::share_or_download(file, &pdf, "application/pdf").await;
         Ok(())
+    }
+
+    pub async fn download_hers(&self, run_id: &str) -> Result<(), String> {
+        self.offer_hers(
+            &nanny_statement_key(run_id),
+            "That statement is not here yet. Try again later.",
+        )
+        .await
+    }
+
+    pub async fn download_her_w2(&self, year: i32) -> Result<(), String> {
+        self.offer_hers(
+            &w2_key(year),
+            "That W-2 is not here yet. Ask your employer.",
+        )
+        .await
     }
 }
 
