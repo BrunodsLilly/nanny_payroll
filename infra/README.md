@@ -17,13 +17,33 @@ Every tool comes from the repository's Nix dev shell (`flake.nix`): awscli, Pulu
 Node.js plugin, cargo-lambda with zig, Node 22 and the pinned Rust (with the aarch64 target).
 Install nothing with brew or by hand.
 
+This is written for an account made with the new AWS sign-up (AWS Builder ID, projects). It
+needs no "advanced features" (activating them can't be undone and removes the spend limit), no
+IAM Identity Center setup and no access keys: `aws login` signs the CLI in through your browser.
+Such an account lives in the Region AWS assigned it, US East (Ohio) `us-east-2` for a US address,
+and can't create resources elsewhere, so everything below uses that Region.
+
 ```sh
 cd nanny_payroll
 nix develop                               # every command below runs inside this shell
-export AWS_PROFILE=nanny AWS_REGION=us-west-2
-aws configure sso                         # only the first time: profile name nanny, us-west-2
-aws sso login
-aws sts get-caller-identity               # shows your account and role: you are in
+aws login --profile nanny-login --region us-east-2   # browser opens: sign in, pick your project
+aws sts get-caller-identity --profile nanny-login    # works: the CLI is signed in
+```
+
+`aws login` sessions last up to 12 hours; run it again when commands say the token expired. Run
+Pulumi inside `nix develop`, since the second profile calls the shell's `aws`.
+Pulumi reads credentials through a second profile that asks the CLI for them, so add this once
+to `~/.aws/config` (it holds no secret):
+
+```ini
+[profile nanny]
+credential_process = aws configure export-credentials --profile nanny-login --format process
+region = us-east-2
+```
+
+```sh
+export AWS_PROFILE=nanny AWS_REGION=us-east-2
+aws sts get-caller-identity               # works through the second profile too
 ```
 
 ## Once: where Pulumi keeps its state
@@ -33,16 +53,16 @@ third party holds either. Pick a bucket name nobody else has (for example with a
 
 ```sh
 STATE=nanny-payroll-pulumi-state-$(openssl rand -hex 4)
-aws s3api create-bucket --bucket "$STATE" --create-bucket-configuration LocationConstraint=us-west-2
+aws s3api create-bucket --bucket "$STATE" --create-bucket-configuration LocationConstraint=us-east-2
 aws s3api put-public-access-block --bucket "$STATE" --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws s3api put-bucket-versioning --bucket "$STATE" --versioning-configuration Status=Enabled
 KEY=$(aws kms create-key --description "nanny payroll pulumi secrets" --query KeyMetadata.KeyId --output text)
 aws kms create-alias --alias-name alias/nanny-payroll-pulumi --target-key-id "$KEY"
 
-pulumi login "s3://$STATE"
+pulumi login "s3://$STATE?region=us-east-2&awssdk=v2"
 cd infra && npm ci
-pulumi stack init prod --secrets-provider="awskms://alias/nanny-payroll-pulumi?region=us-west-2"
+pulumi stack init prod --secrets-provider="awskms://alias/nanny-payroll-pulumi?region=us-east-2"
 ```
 
 ## Once: settings
