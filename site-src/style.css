@@ -56,3 +56,6 @@ pre { background: #f2efe8; padding: .6rem; border-radius: 6px; overflow-x: auto;
 /* Cloud copy: her QR code and the recovery code. */
 .qr svg { display: block; width: min(100%, 280px); height: auto; margin: 0 auto; background: #fff; }
 p.code code { font-size: 1.1rem; letter-spacing: 0.05em; word-break: break-all; }
+
+/* Old address only: the notice that the site moved. */
+.moved { margin: 0.75rem auto; max-width: 48rem; padding: 0.75rem 1rem; border: 2px solid #b54708; border-radius: 6px; background: #fffaeb; }

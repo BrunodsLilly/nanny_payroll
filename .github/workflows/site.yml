@@ -75,10 +75,62 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm test
+      - name: Build the old GitHub Pages copy (a notice that the site moved; no cloud copy)
+        # NANNY_SITE_URL is the AWS address (infra/README.md). Unset: Pages serves the site as is.
+        env:
+          NANNY_GDRIVE_CLIENT_ID: ${{ vars.NANNY_GDRIVE_CLIENT_ID }}
+          NANNY_MOVED_TO: ${{ vars.NANNY_SITE_URL }}
+        run: |
+          if [ -n "$NANNY_MOVED_TO" ]; then
+            OUT=site-pages NANNY_API_URL= ./scripts/build-site.sh
+          else
+            cp -r site site-pages
+          fi
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
+          path: site-pages
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: site-aws
           path: site
+          include-hidden-files: true
+          retention-days: 7
+
+  deploy-aws:
+    # The site on its own origin: S3 behind CloudFront (infra/README.md). GitHub signs in to AWS
+    # with OIDC; the role may only upload to the site bucket and invalidate its distribution.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NANNY_SITE_BUCKET != ''
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      BUCKET: ${{ vars.NANNY_SITE_BUCKET }}
+      DISTRIBUTION: ${{ vars.NANNY_SITE_DISTRIBUTION }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-aws
+          path: site
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_SITE_DEPLOY_ROLE }}
+          aws-region: ${{ vars.NANNY_AWS_REGION || 'us-east-2' }}
+          mask-aws-account-id: true
+      - name: Upload the site
+        # no-cache: browsers revalidate each file, so a deploy shows at the next load.
+        run: |
+          aws s3 sync site "s3://$BUCKET" --delete --cache-control no-cache \
+            --exclude "*.wasm" --exclude "*.webmanifest" --exclude ".nojekyll"
+          aws s3 cp site "s3://$BUCKET" --recursive --exclude "*" --include "*.wasm" \
+            --content-type application/wasm --cache-control no-cache
+          aws s3 cp site "s3://$BUCKET" --recursive --exclude "*" --include "*.webmanifest" \
+            --content-type application/manifest+json --cache-control no-cache
+      - name: Show it now
+        run: aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths "/*" --query Invalidation.Status --output text
 
   deploy:
     # Needs Settings > Pages > Source: GitHub Actions.
