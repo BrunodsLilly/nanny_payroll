@@ -127,9 +127,26 @@ Google Drive, and are kept current after each change:
 - `<year>/Year summary <year>.html` and `.pdf`: the year by quarter (W-2 and EDD figures);
 - `<year>/Pay runs <year>.csv`: one row per week.
 
+A second folder, "Pay statements and tax forms", sits beside that one and holds only the
+employee's copies:
+
+- `<year>/Pay statement <pay date>.pdf`: her copy, without the owner's note or what was recorded
+  as sent;
+- `<year>/W-2 <year>.pdf`: her copies B, C and 2, written once the year is over and Settings has
+  every field the form needs.
+
+The page never shares anything. To give the folder to her, the owner opens it from Settings and
+shares it in Google Drive with the address of her Google account, as a viewer. Never share "Nanny
+payroll": it holds the notes and the backup. After each save the page asks Drive who can open the
+two folders and says so in Settings, with a warning for a link, a group, a second person, or a
+shared "Nanny payroll". Deleting her folder in Drive ends the sharing: the page makes a new one,
+which has to be shared again. Google can read these files; the encrypted cloud copy below is the
+one nobody else can. A W-2 given only electronically needs her consent first (IRS Publication
+15-A); otherwise print it for her.
+
 What does not leave the device: anything else. The page talks only to `www.googleapis.com` (the
 Drive API) and, for sign-in, sends the browser to Google's sign-in page. The scope is `drive.file`,
-so the app sees only the files it created. Sign-in is Google's OAuth flow for client-side web apps
+so the app sees only the files it created (and who they are shared with). Sign-in is Google's OAuth flow for client-side web apps
 with a full-page redirect (no Google script, no popup); the access token is kept in memory only,
 never in IndexedDB, localStorage, sessionStorage or the offline cache, and it is taken out of the
 address bar at once. Reloading the page, or about an hour passing, means pressing "Reconnect

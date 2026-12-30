@@ -4,7 +4,7 @@ mod support;
 
 use nanny_app::BlobStore;
 use nanny_blob_gdrive::memory::{MemoryState, NoSleep};
-use nanny_blob_gdrive::{GDriveStore, Method, ROOT_NAME, Status};
+use nanny_blob_gdrive::{Access, GDriveStore, Method, ROOT_NAME, Status};
 use pollster::block_on;
 use support::{FOLDER, FakeDrive, Logged, TOKEN};
 
@@ -610,5 +610,120 @@ fn a_flush_while_one_is_running_returns_and_the_running_one_writes_the_new_chang
     assert_eq!(
         w.drive.one(&tag("year/2026/summary")).content,
         content("year/2026/summary", 2)
+    );
+}
+
+const HERS: (&str, &str, &str) = (
+    "shared/run-0001",
+    "/For her/2026/Pay statement 2026-01-09.pdf",
+    "application/pdf",
+);
+
+#[test]
+fn a_name_starting_with_a_slash_goes_beside_the_root_folder() {
+    let w = World::new();
+    let s = synced(&w);
+    put(&s, HERS, 1);
+    block_on(s.flush());
+    let hers = w.drive.one("folder:/For her");
+    assert_eq!(hers.name, "For her");
+    assert!(hers.parents.is_empty(), "not inside the owner's folder");
+    let year = w.drive.one("folder:/For her/2026");
+    assert_eq!(
+        (year.name.as_str(), &year.parents),
+        ("2026", &vec![hers.id])
+    );
+    assert_ne!(year.id, w.drive.one("folder:2026").id);
+    let file = w.drive.one(&tag(HERS.0));
+    assert_eq!(
+        (file.name.as_str(), &file.parents),
+        ("Pay statement 2026-01-09.pdf", &vec![year.id])
+    );
+    assert_no_duplicates(&w.drive);
+}
+
+#[test]
+fn losing_one_top_folder_leaves_the_other_alone() {
+    let w = World::new();
+    let s = w.open();
+    put_all(&s, 1);
+    put(&s, HERS, 1);
+    block_on(s.flush());
+    let her_folder = w.drive.one("folder:/For her").id;
+
+    w.drive.delete_forever(&w.drive.one("root").id);
+    put(&s, BACKUP, 2);
+    block_on(s.flush());
+    assert_eq!(w.drive.one("folder:/For her").id, her_folder);
+    let state = s.state();
+    assert!(state.files.contains_key(HERS.0) && !state.pending.contains(HERS.0));
+    assert!(
+        state.pending.contains(STATEMENT.0),
+        "the owner's are written again"
+    );
+
+    let root = w.drive.one("root").id;
+    w.drive.delete_forever(&her_folder);
+    put(&s, HERS, 2);
+    block_on(s.flush());
+    assert_eq!(w.drive.one("root").id, root);
+    assert_ne!(w.drive.one("folder:/For her").id, her_folder);
+    assert_no_duplicates(&w.drive);
+}
+
+#[test]
+fn access_tells_who_else_can_open_a_folder() {
+    let w = World::new();
+    let s = w.open();
+    assert_eq!(block_on(s.access("/For her")), None, "no folder yet");
+    put(&s, BACKUP, 1);
+    put(&s, HERS, 1);
+    block_on(s.flush());
+    let id = w.drive.one("folder:/For her").id;
+    let ask = || block_on(s.access("/For her"));
+    let folder = id.clone();
+    assert_eq!(
+        ask(),
+        Some(Access {
+            folder: folder.clone(),
+            ..Access::default()
+        })
+    );
+
+    w.drive.share(
+        &id,
+        serde_json::json!({ "type": "user", "role": "reader", "emailAddress": "her@example.com" }),
+    );
+    let people = vec!["her@example.com".to_string()];
+    assert_eq!(
+        ask(),
+        Some(Access {
+            folder: folder.clone(),
+            people: people.clone(),
+            open_to_others: false
+        })
+    );
+    assert_eq!(block_on(s.access("")).unwrap().people, Vec::<String>::new());
+
+    w.drive.share(
+        &id,
+        serde_json::json!({ "type": "anyone", "role": "reader" }),
+    );
+    assert_eq!(
+        ask(),
+        Some(Access {
+            folder,
+            people,
+            open_to_others: true
+        })
+    );
+
+    w.drive.trash(&id);
+    assert_eq!(ask(), None);
+    s.set_token(None);
+    assert_eq!(
+        block_on(s.access("")),
+        None,
+        "signed out: unknown, not \"nobody\""
     );
 }

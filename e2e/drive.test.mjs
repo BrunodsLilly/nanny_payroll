@@ -105,7 +105,9 @@ async function googleApis(route) {
     return json(route, 200, { id: f.id });
   }
   if (!upload && id && method === 'GET') {
-    return file ? json(route, 200, { id: file.id, trashed: file.trashed }) : json(route, 404, { error: { code: 404, message: 'File not found' } });
+    const asksWho = (u.searchParams.get('fields') || '').includes('permissions(');
+    const who = asksWho && { permissions: [{ type: 'user', role: 'owner', emailAddress: 'owner@example.com' }, ...(file?.shared || [])] };
+    return file ? json(route, 200, { id: file.id, trashed: file.trashed, ...who }) : json(route, 404, { error: { code: 404, message: 'File not found' } });
   }
   if (!upload && id && method === 'DELETE') {
     if (!file) return json(route, 404, { error: { code: 404, message: 'File not found' } });
@@ -191,6 +193,7 @@ async function recordWeek(date, hours) {
   await page.waitForSelector('#run-form');
   await page.fill('input[name=pay_date]', date);
   await page.fill('input[name=hours]', hours);
+  await page.fill('input[name=note]', 'private note');
   await page.waitForFunction(() => /^\$/.test(document.querySelector('#net')?.textContent || ''));
   await page.click('text=Save this week');
   await page.waitForSelector('text=Pay statement');
@@ -234,7 +237,7 @@ check(rootFolder?.name === 'Nanny payroll' && rootFolder.mimeType === 'applicati
   && rootFolder.parents.length === 0, 'folder "Nanny payroll" created');
 check(drive.one('file:backup')?.parents[0] === rootFolder?.id, 'backup written on connect');
 
-// 3. Record a week: the six files.
+// 3. Record a week: the six files, and her copy in a folder of its own.
 const runId = await recordWeek('2026-06-05', '40');
 await until('statement uploaded', () => drive.one(`file:statement/${runId}`)?.content);
 await page.goto(url + '#/settings');
@@ -265,7 +268,32 @@ check(stmtPdf?.name === `2026-06-05 ${runId}.pdf` && stmtPdf.parents[0] === stat
 const summaryPdf = drive.one('file:year/2026/summary-pdf');
 check(summaryPdf?.name === 'Year summary 2026.pdf' && summaryPdf.parents[0] === y2026.id && isPdf(summaryPdf)
   && (await pdfText(summaryPdf.bytes)).includes('W-2 figures'), '2026/Year summary 2026.pdf has the W-2 figures');
-check(drive.live().length === 9, `exactly 3 folders and 6 files in Drive (${drive.live().length})`);
+const herFolder = drive.one('folder:/Pay statements and tax forms');
+const herPdf = drive.one(`file:shared/${runId}`);
+check(herFolder?.name === 'Pay statements and tax forms' && herFolder.parents.length === 0, 'her folder is beside "Nanny payroll", not in it');
+const under = (id) => drive.live().filter((f) => f.parents.includes(id)).flatMap((f) => [f, ...under(f.id)]);
+const herText = herPdf ? await pdfText(herPdf.bytes) : '';
+check(under(herFolder.id).map((f) => f.name).join() === '2026,Pay statement 2026-06-05.pdf' && isPdf(herPdf)
+  && herText.includes('Net pay $807.89') && !herText.includes('private note'), 'it holds only her statement PDF, without the private note');
+check((await pdfText(stmtPdf.bytes)).includes('private note'), 'the private note is in the owner\'s copy');
+check(drive.live().length === 12, `exactly 5 folders and 7 files in Drive (${drive.live().length})`);
+
+// 3b. Settings says who can open her folder, and warns when it is not just her.
+const access = async (what, text) => {
+  await page.click('#drive >> text=Sync to Drive now');
+  await page.waitForSelector(`#drive >> text=${text}`);
+  check(true, what);
+};
+await page.waitForSelector('#drive-access >> text=Only you can open it.');
+check(await page.getAttribute('text=Open her folder in Drive', 'href') === `https://drive.google.com/drive/folders/${herFolder.id}`, 'settings links to her folder');
+herFolder.shared = [{ type: 'user', role: 'reader', emailAddress: 'her@example.com' }];
+await access('settings says only she and the owner can open it', 'Only you and her@example.com can open it.');
+herFolder.shared.push({ type: 'anyone', role: 'reader' });
+await access('settings warns when her folder is open to a link', 'Other people can open this folder');
+herFolder.shared.pop();
+rootFolder.shared = [{ type: 'user', role: 'reader', emailAddress: 'her@example.com' }];
+await access('settings warns when the owner\'s own folder is shared', 'Your own folder “Nanny payroll” is shared');
+rootFolder.shared = [];
 
 // 4. Delete the week: its statement goes.
 await page.goto(url + `#/run/${runId}`);
@@ -273,6 +301,7 @@ await page.click('button[data-action=delete]');
 await page.waitForURL(url + '#/history');
 await until('statement removed', () => !drive.files.has(stmt.id));
 await until('statement PDF removed', () => !drive.files.has(stmtPdf.id));
+await until('her copy removed', () => !drive.files.has(herPdf.id));
 await until('CSV rewritten', () => !drive.one('file:year/2026/csv')?.content.includes('2026-06-05'));
 check(!drive.files.has(stmt.id) && !drive.files.has(stmtPdf.id), 'deleting the week deletes its statement and its PDF in Drive');
 check(JSON.parse(drive.one('file:backup').content).runs.length === 0, 'backup in Drive has no weeks');
@@ -313,10 +342,10 @@ check(!!drive.one(`file:statement/${run3}`) && isPdf(drive.one(`file:statement-p
 // 8. Sync to Drive now: rewrites every file.
 const uploadsBefore = drive.uploads;
 await page.click('#drive >> text=Sync to Drive now');
-await until('sync now uploads', () => drive.uploads - uploadsBefore >= 8);
+await until('sync now uploads', () => drive.uploads - uploadsBefore >= 10);
 await allSaved();
-check(drive.uploads - uploadsBefore === 8, `"Sync to Drive now" rewrites all 8 files (${drive.uploads - uploadsBefore})`);
-check(drive.live().length === 11, `no duplicates in Drive (${drive.live().length} items)`);
+check(drive.uploads - uploadsBefore === 10, `"Sync to Drive now" rewrites all 10 files (${drive.uploads - uploadsBefore})`);
+check(drive.live().length === 15, `no duplicates in Drive (${drive.live().length} items)`);
 
 // 9. The token is only in memory.
 const stored = await page.evaluate(async () => {

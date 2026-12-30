@@ -17,7 +17,7 @@ use cloud::{CloudBlobs, Space};
 use drive::{Drive, DriveBlobs};
 use maud::Html;
 use nanny_app::{AppError, Payroll};
-use nanny_archive_files::{FilesArchive, NannyArchive};
+use nanny_archive_files::{FilesArchive, NannyArchive, SharedArchive};
 use nanny_domain::{WeekInput, years_with_runs};
 use nanny_render::HtmlRenderer;
 use nanny_render_pdf::PdfRenderer;
@@ -36,7 +36,10 @@ type App = Payroll<
     BrowserClock,
     BrowserIds,
     (
-        FilesArchive<DriveBlobs, HtmlRenderer, PdfRenderer>,
+        (
+            FilesArchive<DriveBlobs, HtmlRenderer, PdfRenderer>,
+            SharedArchive<DriveBlobs, PdfRenderer, BrowserClock>,
+        ),
         (
             FilesArchive<CloudBlobs, HtmlRenderer, PdfRenderer>,
             NannyArchive<CloudBlobs, PdfRenderer>,
@@ -78,10 +81,17 @@ pub fn start() {
                     };
                 }
                 let archive = (
-                    FilesArchive::new(
-                        DriveBlobs(drive.clone()),
-                        HtmlRenderer,
-                        downloads::pdf_renderer(),
+                    (
+                        FilesArchive::new(
+                            DriveBlobs(drive.clone()),
+                            HtmlRenderer,
+                            downloads::pdf_renderer(),
+                        ),
+                        SharedArchive::new(
+                            DriveBlobs(drive.clone()),
+                            downloads::pdf_renderer(),
+                            BrowserClock,
+                        ),
                     ),
                     (
                         FilesArchive::new(

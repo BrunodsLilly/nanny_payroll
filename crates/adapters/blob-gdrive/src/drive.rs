@@ -125,6 +125,24 @@ pub(crate) struct Meta {
 }
 
 #[derive(Deserialize)]
+pub(crate) struct Shared {
+    #[serde(default)]
+    pub trashed: bool,
+    pub permissions: Option<Vec<Permission>>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Permission {
+    /// `user`, `group`, `domain` or `anyone`.
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(rename = "emailAddress")]
+    pub email: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct ErrorBody {
     error: ErrorDetail,
 }
