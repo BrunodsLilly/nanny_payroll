@@ -17,6 +17,7 @@ serde_json = { workspace = true }
 nanny_render = { workspace = true }
 
 [dev-dependencies]
+nanny_app = { workspace = true, features = ["contract"] }
 nanny_blob_memory = { workspace = true }
 # The real PDF renderer in the tests, so they also show PDFs are rewritten only when they change.
 nanny_render_pdf = { workspace = true }
