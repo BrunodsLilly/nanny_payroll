@@ -5,7 +5,10 @@
 use crate::money::Cents;
 use serde::{Deserialize, Serialize};
 
-const BUNDLED: &[&str] = &[include_str!("../tables/2026.json")];
+const BUNDLED: &[&str] = &[
+    include_str!("../tables/2026.json"),
+    include_str!("../tables/2027.json"),
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,6 +105,7 @@ mod tests {
             }
         }
         assert!(TaxTable::for_year(2026).is_some());
+        assert!(TaxTable::for_year(2027).is_some());
         assert!(TaxTable::for_year(1999).is_none());
     }
 

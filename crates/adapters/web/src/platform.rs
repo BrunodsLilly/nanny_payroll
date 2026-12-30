@@ -94,6 +94,38 @@ pub fn download_bytes(filename: &str, bytes: &[u8], mime: &str) {
     }
 }
 
+/// Hand a file to the phone's share sheet (Messages, Mail, AirDrop); where the browser can't
+/// share files, download it instead. Nothing passes through any server of ours.
+pub async fn share_or_download(filename: &str, bytes: &[u8], mime: &str) {
+    use js_sys::{Array, Function, Object, Reflect};
+    let parts = Array::of1(&js_sys::Uint8Array::from(bytes));
+    let opts = web_sys::FilePropertyBag::new();
+    opts.set_type(mime);
+    let shared = async {
+        let file =
+            web_sys::File::new_with_u8_array_sequence_and_options(&parts, filename, &opts).ok()?;
+        let nav: JsValue = window().navigator().into();
+        let data = Object::new();
+        Reflect::set(&data, &"files".into(), &Array::of1(&file)).ok()?;
+        Reflect::set(&data, &"title".into(), &filename.into()).ok()?;
+        let can: Function = Reflect::get(&nav, &"canShare".into())
+            .ok()?
+            .dyn_into()
+            .ok()?;
+        if !can.call1(&nav, &data).ok()?.is_truthy() {
+            return None;
+        }
+        let share: Function = Reflect::get(&nav, &"share".into()).ok()?.dyn_into().ok()?;
+        let p: js_sys::Promise = share.call1(&nav, &data).ok()?.dyn_into().ok()?;
+        // A cancelled share sheet is still "handled": don't also download.
+        let _ = wasm_bindgen_futures::JsFuture::from(p).await;
+        Some(())
+    };
+    if shared.await.is_none() {
+        download_bytes(filename, bytes, mime);
+    }
+}
+
 /// Save `blob` as `filename` through a temporary blob URL made in the page.
 fn save(filename: &str, blob: &web_sys::Blob) {
     let Ok(url) = web_sys::Url::create_object_url_with_blob(blob) else {

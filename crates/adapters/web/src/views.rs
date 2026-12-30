@@ -12,6 +12,7 @@ pub fn statement(st: &Statement) -> Html {
     let actions = html! {
         div.no-print.actions {
             button type="button" data-action="print" { "Print or save as PDF" }
+            button type="button" data-action="share-pdf" data-id=(id) { "Send her copy (PDF)" }
             button.secondary type="button" data-action="download-pdf" data-id=(id) { "Download PDF" }
             a.button.secondary href={ "#/edit/" (id) } { "Edit" }
             button.danger type="button" data-action="delete" data-id=(id) { "Delete" }
@@ -104,7 +105,14 @@ pub fn run_form(input: &WeekInput, editing: Option<&str>, profile: &Profile) -> 
                     label { "Of those, hours past 9 in a day" input type="text" inputmode="decimal" name="daily_overtime" autocomplete="off" placeholder="0" value=(opt_h(input.daily_overtime)); }
                     label { "Paid sick hours used" input type="text" inputmode="decimal" name="sick_hours_used" autocomplete="off" placeholder="0" value=(opt_h(input.sick_hours_used)); }
                     label { "Amount you sent (optional)" input type="text" inputmode="decimal" name="amount_sent" autocomplete="off" placeholder="leave blank until paid" value=(sent); }
-                    label { "Note (optional)" input type="text" name="note" autocomplete="off" value=(input.note); }
+                    label { "Note (optional, only for you)" input type="text" name="note" autocomplete="off" value=(input.note); }
+                }
+                details.period {
+                    summary { "Pay period: the 7 days ending on the pay date, unless you change it" }
+                    div.grid {
+                        label { "Period starts" input type="date" name="period_start" value=(input.period_start.map(|d| d.to_string()).unwrap_or_default()); }
+                        label { "Period ends" input type="date" name="period_end" value=(input.period_end.map(|d| d.to_string()).unwrap_or_default()); }
+                    }
                 }
                 div #preview aria-live="polite" {}
                 div.actions {
@@ -316,6 +324,8 @@ mod tests {
             ..PaySettings::default()
         };
         let input = WeekInput {
+            period_start: None,
+            period_end: None,
             pay_date: Date::new(2026, 3, 13).unwrap(),
             hours: Hours(4650),
             daily_overtime: Hours(150),
@@ -344,12 +354,22 @@ mod tests {
         (run, profile, sum)
     }
 
+    /// Compare with a golden file, or rewrite it when `NANNY_BLESS_DIR` is set.
+    fn golden(got: String, file: &str, expected: &str) {
+        if let Ok(dir) = std::env::var("NANNY_BLESS_DIR") {
+            std::fs::write(format!("{dir}/{file}"), &got).unwrap();
+            return;
+        }
+        assert_eq!(got, expected, "{file}");
+    }
+
     #[test]
     fn statement_html_unchanged() {
         let (run, profile, sum) = synthetic();
-        assert_eq!(
+        golden(
             statement(&st(&run, &profile, &sum.year_total)).into_string(),
-            include_str!("../tests/golden/statement.html")
+            "statement.html",
+            include_str!("../tests/golden/statement.html"),
         );
     }
 
@@ -358,9 +378,10 @@ mod tests {
         let (run, profile, sum) = synthetic();
         let rep = report(&[run], &profile);
         assert_eq!(rep.summary, sum);
-        assert_eq!(
+        golden(
             year(&rep, &[2026, 2025]).into_string(),
-            include_str!("../tests/golden/year.html")
+            "year.html",
+            include_str!("../tests/golden/year.html"),
         );
     }
 
@@ -402,6 +423,8 @@ mod tests {
             ..PaySettings::default()
         };
         let input = WeekInput {
+            period_start: None,
+            period_end: None,
             pay_date: Date::new(2026, 2, 6).unwrap(),
             hours: Hours(4200),
             daily_overtime: Hours(0),
@@ -466,42 +489,45 @@ mod tests {
     #[test]
     fn statement_empty_names_withholding_off_unchanged() {
         let (run, profile) = empty_names_withholding_off();
-        assert_eq!(
+        golden(
             statement(&Statement::build(
                 std::slice::from_ref(&run),
                 &run,
-                &profile
+                &profile,
             ))
             .into_string(),
-            include_str!("../tests/golden/statement_empty_names_withholding_off.html")
+            "statement_empty_names_withholding_off.html",
+            include_str!("../tests/golden/statement_empty_names_withholding_off.html"),
         );
     }
 
     #[test]
     fn statement_sent_over_net_unchanged() {
         let (run, profile) = sent_over_net();
-        assert_eq!(
+        golden(
             statement(&Statement::build(
                 std::slice::from_ref(&run),
                 &run,
-                &profile
+                &profile,
             ))
             .into_string(),
-            include_str!("../tests/golden/statement_sent_over_net.html")
+            "statement_sent_over_net.html",
+            include_str!("../tests/golden/statement_sent_over_net.html"),
         );
     }
 
     #[test]
     fn statement_sent_equals_net_unchanged() {
         let (run, profile) = sent_equals_net();
-        assert_eq!(
+        golden(
             statement(&Statement::build(
                 std::slice::from_ref(&run),
                 &run,
-                &profile
+                &profile,
             ))
             .into_string(),
-            include_str!("../tests/golden/statement_sent_equals_net.html")
+            "statement_sent_equals_net.html",
+            include_str!("../tests/golden/statement_sent_equals_net.html"),
         );
     }
 
@@ -513,9 +539,10 @@ mod tests {
         let (c, _) = sent_equals_net();
         let mut runs = vec![a, b, c];
         nanny_domain::recompute_year(&mut runs, 2026).unwrap();
-        assert_eq!(
+        golden(
             year(&report(&runs, &profile), &[2026]).into_string(),
-            include_str!("../tests/golden/year_quarters.html")
+            "year_quarters.html",
+            include_str!("../tests/golden/year_quarters.html"),
         );
     }
 
@@ -524,9 +551,10 @@ mod tests {
     #[test]
     fn preview_full_unchanged() {
         let (run, _, _) = synthetic();
-        assert_eq!(
+        golden(
             preview(&run.result, run.settings.hourly_rate).into_string(),
-            include_str!("../tests/golden/preview_full.html")
+            "preview_full.html",
+            include_str!("../tests/golden/preview_full.html"),
         );
     }
 
@@ -537,9 +565,10 @@ mod tests {
         run.input.hours = Hours(6500);
         run.input.daily_overtime = Hours(300);
         let r = run_with("x", run.input.clone(), run.settings.clone(), 0).result;
-        assert_eq!(
+        golden(
             preview(&r, run.settings.hourly_rate).into_string(),
-            include_str!("../tests/golden/preview_withholding_off.html")
+            "preview_withholding_off.html",
+            include_str!("../tests/golden/preview_withholding_off.html"),
         );
     }
 

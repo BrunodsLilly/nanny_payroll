@@ -10,10 +10,14 @@ repository.workspace = true
 nanny_app = { workspace = true }
 nanny_document = { workspace = true }
 nanny_domain = { workspace = true }
+nanny_crypto = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 # Only for the pay-run CSV; statements and years go through the DocumentRenderer port.
 nanny_render = { workspace = true }
 
 [dev-dependencies]
+nanny_app = { workspace = true, features = ["contract"] }
 nanny_blob_memory = { workspace = true }
 # The real PDF renderer in the tests, so they also show PDFs are rewritten only when they change.
 nanny_render_pdf = { workspace = true }

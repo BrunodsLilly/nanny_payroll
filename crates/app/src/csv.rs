@@ -2,7 +2,7 @@
 //!
 //! Header row required. Columns, in any order (case-insensitive; extra columns are ignored):
 //! `pay_date` (required), `hours`, `daily_overtime`, `sick_hours_used`, `amount_sent`,
-//! `hourly_rate` (defaults to the rate in Settings), `note`.
+//! `hourly_rate` (defaults to the rate in Settings), `note`, `period_start`, `period_end`.
 
 use nanny_domain::{Cents, Date, Hours, WeekInput};
 
@@ -33,6 +33,7 @@ pub fn parse(text: &str) -> Result<Vec<CsvRow>, String> {
         find("hourly_rate"),
         find("note"),
     );
+    let (ps, pe) = (find("period_start"), find("period_end"));
     let mut out = Vec::new();
     for (i, line) in lines {
         let n = i + 1;
@@ -56,6 +57,15 @@ pub fn parse(text: &str) -> Result<Vec<CsvRow>, String> {
                 .map(Some)
                 .ok_or(format!("Line {n}: {what} \"{v}\" is not an amount."))
         };
+        let date_of = |c: Option<usize>, what: &str| -> Result<Option<Date>, String> {
+            let v = get(c);
+            if v.is_empty() {
+                return Ok(None);
+            }
+            Date::parse(v)
+                .map(Some)
+                .ok_or(format!("Line {n}: {what} \"{v}\" is not a date."))
+        };
         let d = get(Some(date_col));
         let pay_date = Date::parse(d).ok_or(format!(
             "Line {n}: pay_date \"{d}\" is not a date (use 2026-01-09)."
@@ -68,6 +78,8 @@ pub fn parse(text: &str) -> Result<Vec<CsvRow>, String> {
                 sick_hours_used: hours_of(sick, "sick_hours_used")?,
                 amount_sent: money_of(sent, "amount_sent")?,
                 note: get(note).to_string(),
+                period_start: date_of(ps, "period_start")?,
+                period_end: date_of(pe, "period_end")?,
             },
             hourly_rate: money_of(rate, "hourly_rate")?,
         });

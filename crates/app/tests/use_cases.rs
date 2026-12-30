@@ -48,10 +48,10 @@ fn record_needs_a_rate_then_works() {
 fn refuses_years_without_tables() {
     let a = app();
     block_on(a.save_profile(&profile())).unwrap();
-    let err = block_on(a.record(week("2027-01-08", 4000), None)).unwrap_err();
+    let err = block_on(a.record(week("2028-01-07", 4000), None)).unwrap_err();
     assert_eq!(
         err,
-        AppError::Domain(DomainError::NoTaxTable { year: 2027 })
+        AppError::Domain(DomainError::NoTaxTable { year: 2028 })
     );
 }
 

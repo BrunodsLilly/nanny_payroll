@@ -1,0 +1,7 @@
+# The Rust version this project is built and tested with. Raise it on purpose.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+# wasm32 for the site; aarch64 Linux for the Lambda (cargo lambda build --arm64).
+targets = ["wasm32-unknown-unknown", "aarch64-unknown-linux-gnu"]

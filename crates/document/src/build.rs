@@ -120,11 +120,28 @@ pub fn statement(st: &Statement) -> Document {
     Document {
         title: format!("Pay statement {}", st.run.input.pay_date),
         kind: Kind::Statement,
-        blocks: statement_blocks(st, true),
+        blocks: statement_blocks(st, true, false),
     }
 }
 
-fn statement_blocks(st: &Statement, actions: bool) -> Vec<Block> {
+/// The employee's copy of a statement: the same, without the employer's private note and the
+/// amount the employer recorded as sent.
+pub fn statement_for_employee(st: &Statement) -> Document {
+    Document {
+        title: format!("Pay statement {}", st.run.input.pay_date),
+        kind: Kind::Statement,
+        blocks: statement_blocks(st, false, true),
+    }
+}
+
+fn optional<T: std::fmt::Display>(v: &Option<T>) -> Text {
+    match v {
+        Some(v) => Text::plain(v.to_string()),
+        None => Text::plain("(set in Settings)"),
+    }
+}
+
+fn statement_blocks(st: &Statement, actions: bool, employee_copy: bool) -> Vec<Block> {
     let run = &st.run;
     let r = &run.result;
     let s = &run.settings;
@@ -137,7 +154,19 @@ fn statement_blocks(st: &Statement, actions: bool) -> Vec<Block> {
     blocks.push(heading(2, "Pay statement"));
     blocks.push(Block::Facts(vec![
         ("Employer".into(), name_or_hint(&st.profile.employer_name)),
+        (
+            "Employer address".into(),
+            optional(&st.profile.employer_address),
+        ),
         ("Employee".into(), name_or_hint(&st.profile.employee_name)),
+        (
+            "Employee SSN".into(),
+            optional(&st.profile.employee_ssn_last4),
+        ),
+        ("Pay period".into(), {
+            let (start, end) = run.input.period();
+            Text::plain(format!("{start} to {end}"))
+        }),
         (
             "Pay date".into(),
             Text::plain(run.input.pay_date.to_string()),
@@ -176,14 +205,14 @@ fn statement_blocks(st: &Statement, actions: bool) -> Vec<Block> {
         .then("."),
         Styles::PLAIN,
     ));
-    if let Some(sent) = run.input.amount_sent {
+    if let (false, Some(sent)) = (employee_copy, run.input.amount_sent) {
         let mut t = format!("Recorded as sent: {sent}");
         if sent != r.net {
             t.push_str(&format!(" ({} vs net)", signed(sent - r.net)));
         }
         blocks.push(paragraph(t, Styles::MUTED));
     }
-    if !run.input.note.is_empty() {
+    if !employee_copy && !run.input.note.is_empty() {
         blocks.push(paragraph(
             format!("Note: {}", run.input.note),
             Styles::MUTED,
@@ -302,7 +331,7 @@ pub fn statements(rep: &YearReport) -> Document {
         if i > 0 {
             blocks.push(Block::PageBreak);
         }
-        blocks.extend(statement_blocks(st, false));
+        blocks.extend(statement_blocks(st, false, false));
     }
     if blocks.is_empty() {
         blocks.push(heading(2, "Pay statements"));

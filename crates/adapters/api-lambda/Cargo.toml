@@ -1,0 +1,19 @@
+[package]
+name = "nanny_api_lambda"
+description = "The API on AWS Lambda behind API Gateway: wires the router, the S3 store and the JWT claims API Gateway already verified."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "bootstrap"
+path = "src/main.rs"
+
+[dependencies]
+nanny_api_server = { workspace = true }
+nanny_object_s3 = { path = "../object-s3" }
+aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-s3 = { version = "1", features = ["behavior-version-latest"] }
+lambda_http = { version = "1", default-features = false, features = ["apigw_http"] }
+tokio = { version = "1", features = ["macros", "rt"] }

@@ -81,13 +81,17 @@ fn statement_structure_and_figures() {
 
     let f = facts(&doc);
     assert_eq!(f[0], ("Employer".into(), "Test Household".into()));
-    assert_eq!(f[1], ("Employee".into(), "Test Employee".into()));
-    assert_eq!(f[2], ("Pay date".into(), st.run.input.pay_date.to_string()));
+    assert_eq!(f[1].0, "Employer address");
+    assert_eq!(f[2], ("Employee".into(), "Test Employee".into()));
+    assert_eq!(f[3].0, "Employee SSN");
+    let (ps, pe) = st.run.input.period();
+    assert_eq!(f[4], ("Pay period".into(), format!("{ps} to {pe}")));
+    assert_eq!(f[5], ("Pay date".into(), st.run.input.pay_date.to_string()));
     assert_eq!(
-        f[3].1,
+        f[6].1,
         format!("{} regular; overtime at 1.5x", p.pay.hourly_rate)
     );
-    assert_eq!(f[4].1, st.run.input.hours.to_string());
+    assert_eq!(f[7].1, st.run.input.hours.to_string());
 
     let slip = lines(&doc.blocks[3]);
     assert_eq!(
@@ -879,4 +883,20 @@ mod tax_forms {
         assert!(!all_text(&sheet()).contains("Missing for tax forms"));
         let _ = MissingField::EmployerEin;
     }
+}
+
+#[test]
+fn employee_copy_leaves_out_private_lines() {
+    let p = crate::test_support::profile();
+    let mut w = crate::test_support::week(0);
+    w.note = "Synthetic note".into();
+    w.amount_sent = Some(nanny_domain::Cents(1));
+    let st = crate::test_support::statement(&p, w);
+    let text = |d: &crate::Document| format!("{:?}", d.blocks);
+    let full = text(&crate::statement(&st));
+    let mine = text(&crate::statement_for_employee(&st));
+    assert!(full.contains("Synthetic note") && full.contains("Recorded as sent"));
+    assert!(!mine.contains("Synthetic note") && !mine.contains("Recorded as sent"));
+    assert!(!mine.contains("StatementActions"));
+    assert!(mine.contains("Pay period"));
 }
