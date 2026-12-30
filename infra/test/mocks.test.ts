@@ -99,6 +99,8 @@ test("CORS names only the site, and every route needs a Cognito token", async ()
     assert.match(auth.jwtConfiguration.issuer, /^https:\/\/cognito-idp\.us-west-2\.amazonaws\.com\//);
     const stage = one("aws:apigatewayv2/stage:Stage");
     assert.ok(stage.defaultRouteSettings.throttlingRateLimit <= 10);
+    // API Gateway refuses an access log format that has no request id.
+    assert.match(stage.accessLogSettings.format, /\$context\.(requestId|extendedRequestId)/);
 });
 
 test("sign-in: admin-created users, MFA on, code flow with PKCE, no client secret", () => {

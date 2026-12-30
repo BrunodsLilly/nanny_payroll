@@ -270,8 +270,9 @@ new aws.apigatewayv2.Stage("default", {
     defaultRouteSettings: { throttlingBurstLimit: 20, throttlingRateLimit: 10 },
     accessLogSettings: {
         destinationArn: accessLogs.arn,
-        // No IPs or user agents: when, what route, the result.
+        // No IPs or user agents: when, what route, the result. AWS refuses a format without a request id.
         format: JSON.stringify({
+            requestId: "$context.requestId",
             time: "$context.requestTime",
             route: "$context.routeKey",
             status: "$context.status",
