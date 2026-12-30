@@ -295,12 +295,18 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
 
     /// Write the whole archive again: the backup, every statement and every year. For
     /// "sync now" and after an archive was connected. Only reading the store can fail this.
+    ///
+    /// With no pay weeks it leaves the backup alone: a browser that has none (a phone, a new
+    /// computer) must not replace the archived backup of one that has them. Deleting the last
+    /// week still writes the empty backup, since that is what the owner did.
     pub async fn sync_archive(&self) -> Result<()> {
         let all = self.runs.list().await?;
         let profile = self.profile().await?;
         self.archive_years(&all, &profile, &years_with_runs(&all))
             .await;
-        self.archive_backup().await;
+        if !all.is_empty() {
+            self.archive_backup().await;
+        }
         Ok(())
     }
 

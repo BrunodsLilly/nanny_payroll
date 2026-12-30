@@ -271,8 +271,8 @@ fn a_failing_blob_store_never_fails_payroll() {
     blobs.set_failing(true);
     let run = block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
     block_on(a.delete(&run.id)).unwrap();
-    // Only the backup from setting up, before the store started failing.
-    assert_eq!(blobs.keys(), s(&["backup"]));
+    // Nothing: setting up, before the store started failing, had no pay weeks to back up.
+    assert_eq!(blobs.keys(), s(&[]));
     blobs.set_failing(false);
     block_on(a.record(week("2026-01-16", 4000), None)).unwrap();
     assert_eq!(blobs.keys().len(), 6);
