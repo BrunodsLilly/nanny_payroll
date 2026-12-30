@@ -13,7 +13,7 @@ mod tax;
 pub mod test_support;
 
 pub use build::{employer, slip, statement, statement_for_employee, statements, year};
-pub use format::{hrs, minus, pct, plain, signed};
+pub use format::{hrs, minus, month_day, pct, plain, signed, span, weekday};
 pub use model::{
     Align, Block, Cell, Document, Grid, GridRow, Kind, Line, LineKind, Run, Slot, Styles, Text,
 };

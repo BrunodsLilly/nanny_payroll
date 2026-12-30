@@ -24,8 +24,8 @@ mod shared;
 
 pub use encrypted::{EncryptingBlobs, SEALED, open_file};
 pub use nanny::{
-    NannyArchive, NannyEntry, NannyIndex, NannyYears, YEARS_KEY, YEARS_NAME, index_key, index_name,
-    statement_key as nanny_statement_key,
+    NannyArchive, NannyDetail, NannyEntry, NannyIndex, NannyYears, YEARS_KEY, YEARS_NAME,
+    index_key, index_name, statement_key as nanny_statement_key, w2_key,
 };
 pub use shared::{SHARED_FOLDER, SharedArchive};
 

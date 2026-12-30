@@ -11,7 +11,8 @@
 //! | `shared/<run id>` | `/Pay statements and tax forms/<year>/Pay statement <pay date>.pdf` |
 //! | `shared-w2/<year>` | `/Pay statements and tax forms/<year>/W-2 <year>.pdf` |
 
-use nanny_app::{Archive, ArchiveError, Backup, BlobStore, Clock, Statement, TaxForms, YearReport};
+use crate::nanny::w2_forms;
+use nanny_app::{Archive, ArchiveError, Backup, BlobStore, Clock, Statement, YearReport};
 use nanny_document::DocumentRenderer;
 
 /// The folder to share, as the start of every name.
@@ -74,13 +75,11 @@ impl<B: BlobStore, P: DocumentRenderer, C: Clock> Archive for SharedArchive<B, P
         if !self.blobs.is_active() || self.clock.today().year <= y {
             return Ok(());
         }
-        let Some(st) = report.statements.first() else {
+        if report.statements.is_empty() {
             // Every pay run of the year was deleted, so there is no W-2 either.
             return Ok(self.blobs.remove(&w2_key(y)).await?);
-        };
-        // Not while anything on it would print as "(not set)".
-        let forms = TaxForms::build(y, &report.runs(), &st.profile);
-        let Some(f) = forms.filter(|f| f.missing.is_empty()) else {
+        }
+        let Some(f) = w2_forms(report) else {
             return Ok(());
         };
         let file = self.pdf.render(&nanny_document::w2_employee_copies(&f));

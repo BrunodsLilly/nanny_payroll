@@ -182,9 +182,15 @@ and lets the employee read and download her own pay statements on her phone.
   Her key reaches her phone once, in the fragment of a link the owner shows as a QR code; the page
   takes it out of the address bar at once. "Replace her key" deletes her space and writes it again
   under a new key.
-- Sign-in is Cognito managed login (admin-created users, authenticator-app MFA), authorization
-  code with PKCE. The access token stays in memory, the refresh token in this tab's
-  sessionStorage. The API (API Gateway JWT authorizer, then a Rust Lambda) lets group `writer`
+- Her page (`#/mine`) is what her phone opens to: the latest pay, sick time, each deduction, the
+  year, and a W-2 for each finished year once Settings has every field it needs. A phone that holds
+  her key and no payroll shows no employer pages. She gets in with a printed card (a QR code with
+  her key) and her own sign-in; either alone opens nothing. If the phone clears the site's storage
+  (Safari does after 7 days of use without a visit), scanning the card again brings it back.
+- Sign-in is Cognito managed login (admin-created users), authorization code with PKCE: a password
+  and an authenticator app, or an emailed code and then Face ID for her once `senderEmail` is set
+  (`infra/README.md`). The access token stays in memory; the owner's refresh token in this tab's
+  sessionStorage, hers in localStorage, so her phone stays signed in for up to 30 days. The API (API Gateway JWT authorizer, then a Rust Lambda) lets group `writer`
   read and write both spaces and group `reader` read `nanny` only.
 - Every `*.github.io` project site of one account shares one browser origin, so another Pages site
   of the same account could read the keys in IndexedDB. That is why the site is served from its own

@@ -5,7 +5,7 @@
   "main": "bin/index.js",
   "scripts": {
     "build": "tsc",
-    "test": "tsc && node --test bin/test/mocks.test.js"
+    "test": "tsc && node --test bin/test/mocks.test.js bin/test/codes.test.js"
   },
   "dependencies": {
     "@pulumi/aws": "^7.0.0",
