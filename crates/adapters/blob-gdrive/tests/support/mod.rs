@@ -23,6 +23,8 @@ pub struct FakeFile {
     pub app: BTreeMap<String, String>,
     pub trashed: bool,
     pub content: Vec<u8>,
+    /// Drive's `permissions`, besides the owner's own.
+    pub shared: Vec<Value>,
 }
 
 impl FakeFile {
@@ -159,6 +161,12 @@ impl FakeDrive {
         self.inner.borrow_mut().files.get_mut(id).unwrap().trashed = true;
     }
 
+    /// The owner shares a file or folder in Drive.
+    pub fn share(&self, id: &str, permission: Value) {
+        let mut inner = self.inner.borrow_mut();
+        inner.files.get_mut(id).unwrap().shared.push(permission);
+    }
+
     /// The owner deletes a file or folder for good (its children go too).
     pub fn delete_forever(&self, id: &str) {
         let mut inner = self.inner.borrow_mut();
@@ -208,6 +216,7 @@ impl Inner {
             app: app_properties(meta),
             trashed: false,
             content: media,
+            shared: Vec::new(),
         };
         for p in &file.parents {
             assert!(self.files.contains_key(p), "parent {p} does not exist");
@@ -402,7 +411,18 @@ fn route(
         Method::Get => {
             let id = id_in(FILES).expect("file id");
             match inner.files.get(&id) {
-                Some(_) => json_resp(200, json!({ "id": id, "trashed": inner.trashed(&id) })),
+                Some(f) => {
+                    let mut answer = json!({ "id": id, "trashed": inner.trashed(&id) });
+                    if query
+                        .get("fields")
+                        .is_some_and(|f| f.contains("permissions("))
+                    {
+                        let owner = json!({ "type": "user", "role": "owner", "emailAddress": "owner@example.com" });
+                        answer["permissions"] =
+                            std::iter::once(owner).chain(f.shared.clone()).collect();
+                    }
+                    json_resp(200, answer)
+                }
                 None => not_found(),
             }
         }

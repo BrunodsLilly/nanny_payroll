@@ -20,12 +20,14 @@
 
 mod encrypted;
 mod nanny;
+mod shared;
 
 pub use encrypted::{EncryptingBlobs, SEALED, open_file};
 pub use nanny::{
     NannyArchive, NannyEntry, NannyIndex, NannyYears, YEARS_KEY, YEARS_NAME, index_key, index_name,
     statement_key as nanny_statement_key,
 };
+pub use shared::{SHARED_FOLDER, SharedArchive};
 
 use nanny_app::{Archive, ArchiveError, Backup, BlobError, BlobStore, Statement, YearReport};
 use nanny_document::{Document, DocumentRenderer};

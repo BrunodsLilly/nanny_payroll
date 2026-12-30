@@ -7,6 +7,11 @@
 //! `folder:<path>`, `file:<key>`), and is found by that property, never by name, so lost state or
 //! a rename in Drive never makes a duplicate.
 //!
+//! A name that starts with `/` goes to a top-level folder of its own (`/Shared/2026/a.pdf`),
+//! beside the root and not inside it, so the owner can share that folder and nothing else.
+//! [`GDriveStore::access`] tells who besides the owner can open such a folder; the store itself
+//! never shares anything.
+//!
 //! Writes never touch the network: [`put`](BlobStore::put) and [`remove`](BlobStore::remove)
 //! queue the change and mark the key pending in [`SyncState`], which the driving adapter persists
 //! through [`StateStore`]. [`GDriveStore::flush`] writes the queue one key at a time. A key leaves
@@ -81,6 +86,17 @@ pub struct Status {
     pub pending: usize,
     /// The last failure of the latest flush, if any.
     pub last_error: Option<String>,
+}
+
+/// Who besides the owner can open a folder, as Drive says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Access {
+    /// The folder's id, for a link to it.
+    pub folder: String,
+    /// Email addresses of the people it is shared with.
+    pub people: Vec<String>,
+    /// It is also open to a link, a group or a whole domain.
+    pub open_to_others: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -282,6 +298,44 @@ impl<H: HttpClient, S: StateStore, Z: Sleep> GDriveStore<H, S, Z> {
         }
     }
 
+    /// Who can open the folder at `path` (`""` is the root), or `None` while it does not exist or
+    /// Drive cannot say.
+    pub async fn access(&self, path: &str) -> Option<Access> {
+        if self.needs_reconnect.get() {
+            return None;
+        }
+        let folder = {
+            let st = self.state.borrow();
+            match path {
+                "" => st.root.clone(),
+                p => st.folders.get(p).cloned(),
+            }
+        }?;
+        let url = format!(
+            "{}?fields={}",
+            drive::file_url(&folder),
+            drive::enc("trashed,permissions(type,role,emailAddress)")
+        );
+        let resp = self.call(Method::Get, &url, None, Vec::new()).await.ok()?;
+        if resp.status == 404 {
+            return None;
+        }
+        let found = drive::parse::<drive::Shared>(&resp).ok()?;
+        // Drive leaves the list out when it won't say; that is not "nobody".
+        let permissions = found.permissions.filter(|_| !found.trashed)?;
+        let mut access = Access {
+            folder,
+            ..Access::default()
+        };
+        for p in permissions.into_iter().filter(|p| p.role != "owner") {
+            match (p.kind.as_str(), p.email) {
+                ("user", Some(email)) => access.people.push(email),
+                _ => access.open_to_others = true,
+            }
+        }
+        Some(access)
+    }
+
     fn enqueue(&self, key: &str, op: Op) {
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
@@ -415,24 +469,24 @@ impl<H: HttpClient, S: StateStore, Z: Sleep> GDriveStore<H, S, Z> {
         Ok(())
     }
 
-    /// The id of the folder at `path` ("" is the root), checking or creating each level.
+    /// The id of the folder at `path` ("" is the root; a leading `/` starts beside it), checking
+    /// or creating each level.
     async fn folder(&self, path: &str, verified: &mut BTreeSet<String>) -> Result<String, Fail> {
-        let mut levels = vec![String::new()];
-        if !path.is_empty() {
-            let mut so_far = String::new();
-            for part in path.split('/').filter(|p| !p.is_empty()) {
-                if !so_far.is_empty() {
-                    so_far.push('/');
-                }
-                so_far.push_str(part);
-                levels.push(so_far.clone());
+        let beside = path.starts_with('/');
+        let mut levels = if beside { vec![] } else { vec![String::new()] };
+        let mut so_far = String::new();
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            if beside || !so_far.is_empty() {
+                so_far.push('/');
             }
+            so_far.push_str(part);
+            levels.push(so_far.clone());
         }
         let mut parent: Option<String> = None;
         for level in levels {
             parent = Some(self.one_folder(&level, parent.as_deref(), verified).await?);
         }
-        Ok(parent.expect("the root level is always there"))
+        Ok(parent.expect("a path has at least one level"))
     }
 
     async fn one_folder(
@@ -514,7 +568,11 @@ impl<H: HttpClient, S: StateStore, Z: Sleep> GDriveStore<H, S, Z> {
     fn lose_folder(&self, path: &str, verified: &mut BTreeSet<String>) {
         let mut st = self.state.borrow_mut();
         let st = &mut *st;
-        let under = |p: &str| path.is_empty() || p == path || p.starts_with(&format!("{path}/"));
+        // Everything is under the root but the folders beside it.
+        let under = |p: &str| match path {
+            "" => !p.starts_with('/'),
+            _ => p == path || p.starts_with(&format!("{path}/")),
+        };
         let mut gone: BTreeSet<String> = BTreeSet::new();
         if path.is_empty() {
             gone.extend(st.root.take());
@@ -531,7 +589,7 @@ impl<H: HttpClient, S: StateStore, Z: Sleep> GDriveStore<H, S, Z> {
         let lost: Vec<String> = st
             .files
             .iter()
-            .filter(|(_, f)| path.is_empty() || gone.contains(&f.parent))
+            .filter(|(_, f)| (path.is_empty() && under(&f.name)) || gone.contains(&f.parent))
             .map(|(k, _)| k.clone())
             .collect();
         for key in lost {
