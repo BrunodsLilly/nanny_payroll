@@ -19,11 +19,12 @@ pub mod view;
 use browser::{FetchClient, IdbState, ON_KEY, SYNC_KEY, TimeoutSleep};
 use maud::{Html, html};
 use nanny_app::{BlobError, BlobStore};
+use nanny_archive_files::SHARED_FOLDER;
 use nanny_blob_gdrive::GDriveStore;
 use nanny_store_indexeddb::IndexedDbStore;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use view::DriveView;
+use view::{DriveView, Sharing};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::UrlSearchParams;
 
@@ -65,6 +66,7 @@ pub struct Drive {
     /// While set, writes queue without starting a flush (connect and "Sync now" flush once at
     /// the end).
     batching: Cell<bool>,
+    sharing: RefCell<Sharing>,
 }
 
 impl Drive {
@@ -82,6 +84,7 @@ impl Drive {
             expires_at,
             on: Cell::new(on),
             batching: Cell::new(false),
+            sharing: RefCell::default(),
         });
         DRIVE.with(|d| *d.borrow_mut() = Some(drive.clone()));
         drive
@@ -98,7 +101,21 @@ impl Drive {
             signed_in: s.connected && !s.needs_reconnect,
             pending: s.pending,
             last_error: s.last_error,
+            sharing: self.sharing.borrow().clone(),
         }
+    }
+
+    /// Write what is queued, then ask Drive who can open the shared folder and the owner's own.
+    async fn flush(&self) {
+        let store = self.store();
+        store.flush().await;
+        self.refresh();
+        let sharing = Sharing {
+            hers: store.access(SHARED_FOLDER).await,
+            own: store.access("").await,
+        };
+        *self.sharing.borrow_mut() = sharing;
+        self.refresh();
     }
 
     /// Start a flush in the background, then redraw the section.
@@ -108,8 +125,7 @@ impl Drive {
         }
         let me = self.clone();
         spawn_local(async move {
-            me.store().flush().await;
-            me.refresh();
+            me.flush().await;
         });
     }
 
@@ -193,8 +209,7 @@ impl Drive {
         }
         self.batching.set(false);
         self.refresh();
-        store.flush().await;
-        self.refresh();
+        self.flush().await;
         if let Err(e) = synced {
             crate::flash_error(&format!("Could not read the payroll to sync it: {e}"));
         }
@@ -207,6 +222,7 @@ impl Drive {
         self.live.borrow().set(false);
         self.expires_at.set(0.0);
         self.on.set(false);
+        *self.sharing.borrow_mut() = Sharing::default();
         let a = self.db.delete_value(ON_KEY).await;
         let b = self.db.delete_value(SYNC_KEY).await;
         let live = Rc::new(Cell::new(true));
