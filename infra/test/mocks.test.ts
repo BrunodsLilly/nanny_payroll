@@ -152,7 +152,7 @@ test("GitHub may only upload the site, and only from master of this repository",
     const trust = JSON.parse(one("aws:iam/role:Role", "site-deploy").assumeRolePolicy);
     const cond = trust.Statement[0].Condition.StringEquals;
     assert.equal(cond["token.actions.githubusercontent.com:aud"], "sts.amazonaws.com");
-    assert.equal(cond["token.actions.githubusercontent.com:sub"], "repo:BrunodsLilly/nanny_payroll:ref:refs/heads/master");
+    assert.equal(cond["token.actions.githubusercontent.com:sub"], "repo:BrunodsLilly@92108779/nanny_payroll@1432666275:ref:refs/heads/master");
     const policy = JSON.parse(one("aws:iam/rolePolicy:RolePolicy", "site-deploy").policy);
     const actions = policy.Statement.flatMap((s: any) => s.Action).sort();
     assert.deepEqual(actions, ["cloudfront:CreateInvalidation", "s3:DeleteObject", "s3:ListBucket", "s3:PutObject"]);

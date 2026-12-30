@@ -2,7 +2,7 @@
 
 Weekly payroll for one household employee in San Diego, California (2026 and 2027 tax tables).
 
-**Start here:** the static web app, live at https://brunodslilly.github.io/nanny_payroll/. It is the payroll core compiled to WebAssembly, runs entirely
+**Start here:** the static web app, live at https://dq30ptjnz1o9s.cloudfront.net/ (the old GitHub Pages address now points there). It is the payroll core compiled to WebAssembly, runs entirely
 in the browser, and keeps everything in the browser's IndexedDB. Nothing is sent anywhere,
 unless you turn on the optional Google Drive copy or the encrypted cloud copy (see below).
 Not tax, legal or payroll advice.

@@ -76,7 +76,8 @@ pulumi config set --secret nannyEmail      # optional until she is ready
 The site is served by this stack's CloudFront distribution, on its own `*.cloudfront.net`
 address, so no other site shares its browser storage. `siteOrigin` and `siteUrl` default to that
 address; set them only if a custom domain goes in front. `githubRepo` (default
-`BrunodsLilly/nanny_payroll`) is the repository whose `master` may upload the site.
+`BrunodsLilly@92108779/nanny_payroll@1432666275`) is the repository whose `master` may upload the
+site, written as GitHub's OIDC token names it: owner and repository with their permanent ids.
 
 ## Each deploy
 
