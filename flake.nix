@@ -30,6 +30,13 @@
               pkgs.nodejs_22
               # Serves the built site locally.
               pkgs.python3
+              # The encrypted AWS copy (infra/README.md): sign-in, the Pulumi program, and the
+              # Lambda build for arm64 (cargo-lambda cross-compiles with zig).
+              pkgs.awscli2
+              pkgs.pulumi
+              pkgs.pulumiPackages.pulumi-nodejs
+              pkgs.cargo-lambda
+              pkgs.zig
             ];
           };
         }

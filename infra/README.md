@@ -13,10 +13,15 @@ as stack secrets, and `Pulumi.*.yaml` is git-ignored.
 
 ## Once: tools and sign-in
 
+Every tool comes from the repository's Nix dev shell (`flake.nix`): awscli, Pulumi with its
+Node.js plugin, cargo-lambda with zig, Node 22 and the pinned Rust (with the aarch64 target).
+Install nothing with brew or by hand.
+
 ```sh
-brew install pulumi awscli cargo-lambda   # or: pip install cargo-lambda
-rustup target add aarch64-unknown-linux-gnu
+cd nanny_payroll
+nix develop                               # every command below runs inside this shell
 export AWS_PROFILE=nanny AWS_REGION=us-west-2
+aws configure sso                         # only the first time: profile name nanny, us-west-2
 aws sso login
 aws sts get-caller-identity               # shows your account and role: you are in
 ```
