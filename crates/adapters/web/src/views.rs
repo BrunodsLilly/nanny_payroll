@@ -115,6 +115,7 @@ pub fn run_form(input: &WeekInput, editing: Option<&str>, profile: &Profile) -> 
                         label { "Period ends" input type="date" name="period_end" value=(input.period_end.map(|d| d.to_string()).unwrap_or_default()); }
                     }
                 }
+                div #times-hint {}
                 div #preview aria-live="polite" {}
                 div.actions {
                     button type="submit" { @if editing.is_some() { "Save changes" } @else { "Save this week" } }
@@ -230,6 +231,10 @@ pub fn settings(p: &Profile) -> Html {
                         label { "CA SDI (%)" input type="text" inputmode="decimal" name="sdi" value=(Hours(p.pay.sdi_bp).to_string()); }
                         label { "Your CA UI rate (%)" input type="text" inputmode="decimal" name="ca_ui" value=(Hours(p.pay.ca_ui_bp).to_string()); small { "3.4 for new employers; the EDD sends your rate each year." } }
                     }
+                }
+                fieldset {
+                    legend { "Working day" }
+                    label { "Usual start time" input type="time" name="usual_start" value=(opt(&p.usual_start)); small { "Later arrivals count as late. Leave empty to only record times." } }
                 }
                 fieldset {
                     legend { "Income tax withholding (only if the employee asked, on Form W-4 or DE 4)" }
@@ -590,6 +595,7 @@ mod tests {
             employee_ssn_last4: nanny_domain::SsnLast4::parse("0000"),
             employer_state_id: nanny_domain::EddAccount::parse("00000000"),
             employee_lives_in: true,
+            usual_start: nanny_domain::TimeOfDay::new(8, 30),
         }
     }
 
@@ -653,6 +659,7 @@ mod tests {
                 "{name} not filled with {value}: {h}"
             );
         }
+        assert!(h.contains(r#"name="usual_start" value="08:30""#), "{h}");
         assert!(
             h.contains(r#"name="employee_lives_in" value="1" checked"#),
             "{h}"

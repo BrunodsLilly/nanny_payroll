@@ -3,14 +3,15 @@
 use crate::backup::{self, Backup};
 use crate::csv;
 use crate::ports::{
-    Archive, Clock, IdGenerator, NoArchive, PayRunStore, SettingsStore, StoreError,
+    Archive, Clock, IdGenerator, NoArchive, PayRunStore, SettingsStore, StoreError, WorkdayStore,
 };
 use crate::profile::Profile;
 use crate::report::{Statement, YearReport};
 use crate::tax::TaxForms;
+use crate::times;
 use nanny_domain::{
-    DomainError, PayResult, PayRun, WeekInput, YearSummary, calculate, newest_first,
-    recompute_year, validate, year_to_date, years_with_runs,
+    Date, DomainError, PayResult, PayRun, TimeOfDay, WeekInput, Workday, WorkedTime, YearSummary,
+    calculate, newest_first, recompute_year, validate, year_to_date, years_with_runs,
 };
 use std::fmt;
 
@@ -56,6 +57,16 @@ pub struct ImportReport {
     pub years_without_tables: Vec<i32>,
 }
 
+/// What opening a times file did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TimesImport {
+    pub added: usize,
+    /// Days that were here and got a missing time from the file.
+    pub filled: usize,
+    /// Days whose times differ from the file's; the ones here were kept.
+    pub kept: Vec<Date>,
+}
+
 /// The use cases. `A` is the optional [`Archive`]; [`Payroll::new`] starts with none.
 pub struct Payroll<R, S, C, G, A = NoArchive> {
     runs: R,
@@ -94,10 +105,10 @@ impl<R, S, C, G, A> Payroll<R, S, C, G, A> {
     }
 }
 
-impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
+impl<R: PayRunStore + WorkdayStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
     Payroll<R, S, C, G, A>
 {
-    pub fn today(&self) -> nanny_domain::Date {
+    pub fn today(&self) -> Date {
         self.clock.today()
     }
 
@@ -247,10 +258,12 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
             exported_on: self.clock.today(),
             profile: self.profile().await?,
             runs,
+            workdays: Some(self.sorted_workdays().await?),
         })
     }
 
-    /// Replace everything with the backup's contents.
+    /// Replace everything with the backup's contents. A backup from before the app kept
+    /// arrival times has nothing to say about them, so they stay.
     pub async fn import_backup(&self, json: &str) -> Result<ImportReport> {
         let b = Backup::from_json(json).map_err(AppError::BadFile)?;
         let mut runs = b.runs;
@@ -258,6 +271,9 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
         let before = self.runs.list().await?;
         self.settings.save(&b.profile).await?;
         self.runs.replace_all(&runs).await?;
+        if let Some(days) = &b.workdays {
+            self.runs.save_workdays(days).await?;
+        }
         for old in before.iter().filter(|o| !runs.iter().any(|r| r.id == o.id)) {
             let _ = self.archive.remove_statement(&old.id).await;
         }
@@ -291,6 +307,171 @@ impl<R: PayRunStore, S: SettingsStore, C: Clock, G: IdGenerator, A: Archive>
             pay_runs: all.len(),
             ..report
         })
+    }
+
+    // ---------- Arrival and departure times ----------
+
+    async fn sorted_workdays(&self) -> Result<Vec<Workday>> {
+        let mut days = self.runs.workdays().await?;
+        days.sort_by_key(|d| d.date);
+        Ok(days)
+    }
+
+    /// Every recorded day, newest first.
+    pub async fn workdays(&self) -> Result<Vec<Workday>> {
+        let mut days = self.sorted_workdays().await?;
+        days.reverse();
+        Ok(days)
+    }
+
+    pub async fn workday(&self, date: Date) -> Result<Option<Workday>> {
+        let days = self.runs.workdays().await?;
+        Ok(days.into_iter().find(|d| d.date == date))
+    }
+
+    /// The employee arrived, now. `at` is the local time on the driving adapter's clock. A second
+    /// tap never moves the first arrival; correcting it is an edit.
+    pub async fn arrived(&self, at: TimeOfDay) -> Result<Workday> {
+        let today = self.clock.today();
+        let day = match self.workday(today).await? {
+            Some(d) if d.arrived.is_some() => return Err(DomainError::AlreadyRecorded.into()),
+            Some(d) => Workday {
+                arrived: Some(at),
+                ..d
+            },
+            None => Workday {
+                date: today,
+                arrived: Some(at),
+                left: None,
+                expected: self.profile().await?.usual_start,
+                note: String::new(),
+            },
+        };
+        self.put_workday(day, Some(today)).await
+    }
+
+    /// The employee left, now.
+    pub async fn left(&self, at: TimeOfDay) -> Result<Workday> {
+        let today = self.clock.today();
+        match self.workday(today).await? {
+            Some(d) if d.left.is_some() => Err(DomainError::AlreadyRecorded.into()),
+            Some(d) if d.arrived.is_some() => {
+                let day = Workday {
+                    left: Some(at),
+                    ..d
+                };
+                self.put_workday(day, Some(today)).await
+            }
+            _ => Err(DomainError::NotArrived.into()),
+        }
+    }
+
+    /// Save a day typed by hand: a new one, or a correction of the day recorded on `editing`
+    /// (whose agreed start is kept).
+    pub async fn record_workday(&self, mut day: Workday, editing: Option<Date>) -> Result<Workday> {
+        let before = match editing {
+            Some(d) => self.workday(d).await?,
+            None => None,
+        };
+        day.expected = match before {
+            Some(b) => b.expected,
+            None => self.profile().await?.usual_start,
+        };
+        self.put_workday(day, editing).await
+    }
+
+    async fn put_workday(&self, day: Workday, replacing: Option<Date>) -> Result<Workday> {
+        day.validate()?;
+        let mut days = self.runs.workdays().await?;
+        days.retain(|d| Some(d.date) != replacing);
+        if days.iter().any(|d| d.date == day.date) {
+            return Err(DomainError::DayTaken(day.date).into());
+        }
+        days.push(day.clone());
+        self.save_workdays(days).await?;
+        Ok(day)
+    }
+
+    pub async fn delete_workday(&self, date: Date) -> Result<()> {
+        let mut days = self.runs.workdays().await?;
+        days.retain(|d| d.date != date);
+        self.save_workdays(days).await
+    }
+
+    /// The recorded hours of the pay period `input` covers.
+    pub async fn worked_time(&self, input: &WeekInput) -> Result<WorkedTime> {
+        let (start, end) = input.period();
+        Ok(WorkedTime::between(
+            &self.runs.workdays().await?,
+            start,
+            end,
+        ))
+    }
+
+    /// Every recorded day as CSV, oldest first; [`Payroll::import_times`] reads it back.
+    pub async fn export_times(&self) -> Result<String> {
+        Ok(times::to_csv(&self.sorted_workdays().await?))
+    }
+
+    /// Add days from a times CSV, say from the phone used at the door. The file always holds every
+    /// day, so opening a newer one must not undo corrections made here: it adds days and fills
+    /// in missing times, and what is already here stays.
+    pub async fn import_times(&self, text: &str) -> Result<TimesImport> {
+        let rows = times::parse(text).map_err(AppError::BadFile)?;
+        let usual = self.profile().await?.usual_start;
+        let mut days = self.runs.workdays().await?;
+        let mut report = TimesImport::default();
+        for row in rows {
+            let date = row.date;
+            let day = match days.iter().position(|d| d.date == date) {
+                None => {
+                    report.added += 1;
+                    Workday {
+                        expected: row.expected.or(usual),
+                        ..row
+                    }
+                }
+                Some(i) => {
+                    let here = days.swap_remove(i);
+                    let differs = |a: Option<TimeOfDay>, b: Option<TimeOfDay>| {
+                        a.is_some() && b.is_some() && a != b
+                    };
+                    if differs(row.arrived, here.arrived) || differs(row.left, here.left) {
+                        report.kept.push(date);
+                    }
+                    let merged = Workday {
+                        arrived: here.arrived.or(row.arrived),
+                        left: here.left.or(row.left),
+                        note: if here.note.is_empty() {
+                            row.note
+                        } else {
+                            here.note.clone()
+                        },
+                        ..here
+                    };
+                    let had = (here.arrived, here.left);
+                    report.filled += usize::from((merged.arrived, merged.left) != had);
+                    merged
+                }
+            };
+            day.validate()
+                .map_err(|e| AppError::BadFile(format!("{date}: {e}")))?;
+            days.push(day);
+        }
+        report.kept.sort_unstable();
+        self.save_workdays(days).await?;
+        Ok(report)
+    }
+
+    /// Store the days and refresh the archived backup, unless this browser has no pay weeks (see
+    /// [`Payroll::sync_archive`]): a phone used only for times must not replace it.
+    async fn save_workdays(&self, mut days: Vec<Workday>) -> Result<()> {
+        days.sort_by_key(|d| d.date);
+        self.runs.save_workdays(&days).await?;
+        if !self.runs.list().await?.is_empty() {
+            self.archive_backup().await;
+        }
+        Ok(())
     }
 
     /// Write the whole archive again: the backup, every statement and every year. For

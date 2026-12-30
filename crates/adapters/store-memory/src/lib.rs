@@ -1,7 +1,9 @@
 //! In-memory adapter. Clones share the same data, so one store can serve both ports.
 
-use nanny_app::{Clock, IdGenerator, PayRunStore, Profile, SettingsStore, StoreError};
-use nanny_domain::{Date, PayRun};
+use nanny_app::{
+    Clock, IdGenerator, PayRunStore, Profile, SettingsStore, StoreError, WorkdayStore,
+};
+use nanny_domain::{Date, PayRun, Workday};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -10,6 +12,7 @@ use std::rc::Rc;
 pub struct MemoryStore {
     runs: Rc<RefCell<BTreeMap<String, PayRun>>>,
     profile: Rc<RefCell<Option<Profile>>>,
+    workdays: Rc<RefCell<Vec<Workday>>>,
 }
 
 impl PayRunStore for MemoryStore {
@@ -36,6 +39,17 @@ impl PayRunStore for MemoryStore {
         for r in runs {
             m.insert(r.id.clone(), r.clone());
         }
+        Ok(())
+    }
+}
+
+impl WorkdayStore for MemoryStore {
+    async fn workdays(&self) -> Result<Vec<Workday>, StoreError> {
+        Ok(self.workdays.borrow().clone())
+    }
+
+    async fn save_workdays(&self, days: &[Workday]) -> Result<(), StoreError> {
+        *self.workdays.borrow_mut() = days.to_vec();
         Ok(())
     }
 }

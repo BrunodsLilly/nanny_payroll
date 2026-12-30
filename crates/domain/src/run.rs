@@ -18,10 +18,21 @@ pub struct PayRun {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DomainError {
-    NoTaxTable { year: i32 },
+    NoTaxTable {
+        year: i32,
+    },
     NothingToPay,
     NoHourlyRate,
     BadPeriod,
+    /// A workday with neither time.
+    NoTimes,
+    LeftBeforeArriving,
+    /// "Left" with no arrival recorded that day.
+    NotArrived,
+    /// Another record already holds that date.
+    DayTaken(Date),
+    /// The time was already recorded that day; correcting it is an edit.
+    AlreadyRecorded,
 }
 
 impl fmt::Display for DomainError {
@@ -36,6 +47,19 @@ impl fmt::Display for DomainError {
             DomainError::BadPeriod => f.write_str(
                 "The pay period must start on or before it ends, end on or before the pay date, and last at most 31 days.",
             ),
+            DomainError::NoTimes => f.write_str("Enter an arrival or a departure time."),
+            DomainError::LeftBeforeArriving => {
+                f.write_str("The departure must be after the arrival, on the same day.")
+            }
+            DomainError::NotArrived => {
+                f.write_str("No arrival is recorded today. Add it on the Times page first.")
+            }
+            DomainError::DayTaken(d) => {
+                write!(f, "{d} already has times. Edit that day instead.")
+            }
+            DomainError::AlreadyRecorded => {
+                f.write_str("That time is already recorded today. Correct it on the Times page.")
+            }
         }
     }
 }

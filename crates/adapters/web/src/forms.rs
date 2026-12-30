@@ -2,7 +2,8 @@
 
 use nanny_app::Profile;
 use nanny_domain::{
-    Address, Cents, Date, EddAccount, Ein, Hours, PaySettings, SsnLast4, WeekInput,
+    Address, Cents, Date, EddAccount, Ein, Hours, PaySettings, SsnLast4, TimeOfDay, WeekInput,
+    Workday,
 };
 use web_sys::{FormData, HtmlFormElement};
 
@@ -54,6 +55,16 @@ pub fn week(f: &Fields) -> Result<WeekInput, String> {
     })
 }
 
+/// Only the pay date and period of the pay form, while the rest is still being typed.
+pub fn week_dates(f: &Fields) -> Result<WeekInput, String> {
+    Ok(WeekInput {
+        pay_date: Date::parse(&f.text("pay_date")).ok_or("Pick the pay date.")?,
+        period_start: optional_date(f, "period_start", "Pay period start")?,
+        period_end: optional_date(f, "period_end", "Pay period end")?,
+        ..WeekInput::default()
+    })
+}
+
 fn optional_date(f: &Fields, name: &str, label: &str) -> Result<Option<Date>, String> {
     let v = f.text(name);
     if v.is_empty() {
@@ -62,6 +73,27 @@ fn optional_date(f: &Fields, name: &str, label: &str) -> Result<Option<Date>, St
     Date::parse(&v)
         .map(Some)
         .ok_or(format!("{label}: \"{v}\" is not a date."))
+}
+
+fn optional_time(v: &str, label: &str) -> Result<Option<TimeOfDay>, String> {
+    if v.is_empty() {
+        return Ok(None);
+    }
+    TimeOfDay::parse(v)
+        .map(Some)
+        .ok_or(format!("{label}: \"{v}\" is not a time like 08:30."))
+}
+
+/// One day's times, and the date being corrected, if any.
+pub fn workday(f: &Fields) -> Result<(Workday, Option<Date>), String> {
+    let day = Workday {
+        date: Date::parse(&f.text("date")).ok_or("Pick the date.")?,
+        arrived: optional_time(&f.text("arrived"), "Arrived")?,
+        left: optional_time(&f.text("left"), "Left")?,
+        expected: None,
+        note: f.text("note"),
+    };
+    Ok((day, optional_date(f, "editing", "Date")?))
 }
 
 pub fn profile(f: &Fields) -> Result<Profile, String> {
@@ -123,6 +155,7 @@ pub fn profile_from(text: &dyn Fn(&str) -> String) -> Result<Profile, String> {
         employee_ssn_last4,
         employer_state_id,
         employee_lives_in: !text("employee_lives_in").is_empty(),
+        usual_start: optional_time(&text("usual_start"), "Usual start time")?,
     })
 }
 
@@ -254,6 +287,14 @@ mod tests {
                 "{field}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn the_usual_start_is_optional() {
+        assert_eq!(read(&form(&[])).unwrap().usual_start, None);
+        let p = read(&form(&[("usual_start", "08:30")])).unwrap();
+        assert_eq!(p.usual_start, TimeOfDay::new(8, 30));
+        assert!(read(&form(&[("usual_start", "early")])).is_err());
     }
 
     #[test]

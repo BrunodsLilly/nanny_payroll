@@ -8,13 +8,14 @@ pub mod profile;
 pub mod report;
 pub mod service;
 pub mod tax;
+pub mod times;
 
 pub use backup::Backup;
 pub use ports::{
     Archive, ArchiveError, BlobError, BlobStore, Clock, IdGenerator, NoArchive, PayRunStore,
-    SettingsStore, StoreError,
+    SettingsStore, StoreError, WorkdayStore,
 };
 pub use profile::Profile;
 pub use report::{Statement, YearReport};
-pub use service::{AppError, ImportReport, Payroll};
+pub use service::{AppError, ImportReport, Payroll, TimesImport};
 pub use tax::{MissingField, TaxForms};

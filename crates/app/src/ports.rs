@@ -7,7 +7,7 @@
 use crate::backup::Backup;
 use crate::profile::Profile;
 use crate::report::{Statement, YearReport};
-use nanny_domain::{Date, PayRun};
+use nanny_domain::{Date, PayRun, Workday};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +29,14 @@ pub trait PayRunStore {
     async fn delete(&self, id: &str) -> Result<(), StoreError>;
     /// Remove everything, then store `runs`, as one transaction where the adapter can.
     async fn replace_all(&self, runs: &[PayRun]) -> Result<(), StoreError>;
+}
+
+/// Arrival and departure times, at most one record per date. There are a few hundred a year, so
+/// the whole list is read and written at once.
+#[allow(async_fn_in_trait)]
+pub trait WorkdayStore {
+    async fn workdays(&self) -> Result<Vec<Workday>, StoreError>;
+    async fn save_workdays(&self, days: &[Workday]) -> Result<(), StoreError>;
 }
 
 #[allow(async_fn_in_trait)]

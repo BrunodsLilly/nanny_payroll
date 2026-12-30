@@ -52,6 +52,7 @@ fn full() -> Profile {
         employee_ssn_last4: SsnLast4::parse("0000"),
         employer_state_id: EddAccount::parse("00000000"),
         employee_lives_in: false,
+        usual_start: None,
     }
 }
 
@@ -170,6 +171,7 @@ fn a_live_in_employee_gets_no_tt() {
     let a = app();
     let p = Profile {
         employee_lives_in: true,
+        usual_start: None,
         ..full()
     };
     block_on(a.save_profile(&p)).unwrap();
@@ -216,6 +218,7 @@ fn backup_round_trips_the_identity_fields() {
     assert_eq!(block_on(b.profile()).unwrap(), full());
     let p = Profile {
         employee_lives_in: true,
+        usual_start: None,
         ..full()
     };
     block_on(a.save_profile(&p)).unwrap();

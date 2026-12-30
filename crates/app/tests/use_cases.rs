@@ -1,5 +1,5 @@
 use nanny_app::{AppError, Payroll, Profile};
-use nanny_domain::{Cents, Date, DomainError, Hours, PaySettings, WeekInput};
+use nanny_domain::{Cents, Date, DomainError, Hours, PaySettings, TimeOfDay, WeekInput, Workday};
 use nanny_store_memory::{FixedClock, MemoryStore, SequentialIds};
 use pollster::block_on;
 
@@ -399,4 +399,190 @@ fn a_failing_archive_never_fails_payroll() {
     assert_eq!(block_on(a.history()).unwrap().len(), 1);
     // It was still asked every time.
     assert!(!rec.take().is_empty());
+}
+
+// Arrival and departure times. The clock is fixed on 2026-12-18.
+
+fn at(s: &str) -> TimeOfDay {
+    TimeOfDay::parse(s).unwrap()
+}
+
+fn typed(date: &str, arrived: &str, left: &str) -> Workday {
+    Workday {
+        date: Date::parse(date).unwrap(),
+        arrived: TimeOfDay::parse(arrived),
+        left: TimeOfDay::parse(left),
+        expected: None,
+        note: String::new(),
+    }
+}
+
+fn starting_at_8() -> Profile {
+    Profile {
+        usual_start: Some(at("08:00")),
+        ..profile()
+    }
+}
+
+#[test]
+fn taps_record_today_once() {
+    let a = app();
+    block_on(a.save_profile(&starting_at_8())).unwrap();
+    assert_eq!(
+        block_on(a.left(at("16:00"))),
+        Err(AppError::Domain(DomainError::NotArrived))
+    );
+    let d = block_on(a.arrived(at("08:09"))).unwrap();
+    assert_eq!(
+        (d.date.to_string().as_str(), d.minutes_late()),
+        ("2026-12-18", Some(9))
+    );
+    // A second tap can't hide the first.
+    assert_eq!(
+        block_on(a.arrived(at("08:30"))),
+        Err(AppError::Domain(DomainError::AlreadyRecorded))
+    );
+    let d = block_on(a.left(at("16:09"))).unwrap();
+    assert_eq!(d.minutes(), Some(480));
+    assert!(block_on(a.left(at("17:00"))).is_err());
+    assert_eq!(block_on(a.workdays()).unwrap(), vec![d]);
+}
+
+#[test]
+fn corrections_keep_the_agreed_start_of_that_day() {
+    let a = app();
+    block_on(a.save_profile(&starting_at_8())).unwrap();
+    block_on(a.record_workday(typed("2026-12-14", "08:20", "16:00"), None)).unwrap();
+    // The schedule changes later; the old day is still judged by its own.
+    block_on(a.save_profile(&Profile {
+        usual_start: Some(at("09:00")),
+        ..profile()
+    }))
+    .unwrap();
+    let monday = Date::parse("2026-12-14");
+    let d = block_on(a.record_workday(typed("2026-12-14", "08:10", "16:00"), monday)).unwrap();
+    assert_eq!(d.minutes_late(), Some(10));
+    // Moving it to another date leaves nothing behind; a taken date is refused.
+    block_on(a.record_workday(typed("2026-12-15", "09:05", ""), None)).unwrap();
+    assert_eq!(
+        block_on(a.record_workday(typed("2026-12-15", "08:10", ""), monday)),
+        Err(AppError::Domain(DomainError::DayTaken(
+            Date::parse("2026-12-15").unwrap()
+        )))
+    );
+    assert_eq!(
+        block_on(a.workdays()).unwrap().len(),
+        2,
+        "a refusal loses nothing"
+    );
+    block_on(a.record_workday(typed("2026-12-16", "08:10", ""), monday)).unwrap();
+    let dates: Vec<String> = block_on(a.workdays())
+        .unwrap()
+        .iter()
+        .map(|d| d.date.to_string())
+        .collect();
+    assert_eq!(dates, ["2026-12-16", "2026-12-15"]);
+    block_on(a.delete_workday(Date::parse("2026-12-15").unwrap())).unwrap();
+    assert_eq!(block_on(a.workdays()).unwrap().len(), 1);
+}
+
+#[test]
+fn a_day_recorded_with_no_start_set_never_becomes_late() {
+    let a = app();
+    block_on(a.record_workday(typed("2026-12-14", "09:00", "16:00"), None)).unwrap();
+    block_on(a.save_profile(&starting_at_8())).unwrap();
+    let monday = Date::parse("2026-12-14");
+    let d = block_on(a.record_workday(typed("2026-12-14", "09:00", "16:30"), monday)).unwrap();
+    assert_eq!(d.minutes_late(), None);
+    let own = block_on(a.export_times()).unwrap();
+    block_on(a.import_times(&own)).unwrap();
+    assert_eq!(block_on(a.workdays()).unwrap(), vec![d]);
+}
+
+#[test]
+fn a_pay_week_knows_its_recorded_hours() {
+    let a = app();
+    for (d, l) in [
+        ("2026-12-11", "16:00"),
+        ("2026-12-14", "16:30"),
+        ("2026-12-18", "18:00"),
+    ] {
+        block_on(a.record_workday(typed(d, "08:00", l), None)).unwrap();
+    }
+    // Paid Dec 18 for the 7 days ending then, so Dec 11 is out.
+    let t = block_on(a.worked_time(&week("2026-12-18", 0))).unwrap();
+    assert_eq!(
+        (t.days, t.hours, t.daily_overtime),
+        (2, Hours(1850), Hours(100))
+    );
+}
+
+#[test]
+fn times_travel_in_the_backup_and_an_older_backup_leaves_them() {
+    let a = app();
+    block_on(a.record_workday(typed("2026-12-14", "08:00", "16:00"), None)).unwrap();
+    let json = block_on(a.export()).unwrap().to_json();
+    let b = app();
+    block_on(b.import_backup(&json)).unwrap();
+    assert_eq!(
+        block_on(b.workdays()).unwrap(),
+        block_on(a.workdays()).unwrap()
+    );
+
+    let mut old = block_on(app().export()).unwrap();
+    old.workdays = None;
+    assert!(!old.to_json().contains("workdays"));
+    block_on(b.import_backup(&old.to_json())).unwrap();
+    assert_eq!(block_on(b.workdays()).unwrap().len(), 1);
+    old.workdays = Some(Vec::new());
+    block_on(b.import_backup(&old.to_json())).unwrap();
+    assert!(block_on(b.workdays()).unwrap().is_empty());
+}
+
+#[test]
+fn times_from_the_phone_merge_by_day() {
+    let phone = app();
+    block_on(phone.record_workday(typed("2026-12-14", "08:10", ""), None)).unwrap();
+    block_on(phone.record_workday(typed("2026-12-15", "08:00", "16:00"), None)).unwrap();
+    let file = block_on(phone.export_times()).unwrap();
+
+    let a = app();
+    block_on(a.save_profile(&starting_at_8())).unwrap();
+    block_on(a.record_workday(typed("2026-12-14", "08:30", "16:00"), None)).unwrap();
+    block_on(a.record_workday(typed("2026-12-16", "08:00", "16:00"), None)).unwrap();
+    let r = block_on(a.import_times(&file)).unwrap();
+    // Monday differs: the correction made here stays, however often the file is opened.
+    let monday = Date::parse("2026-12-14").unwrap();
+    assert_eq!((r.added, r.filled, r.kept), (1, 0, vec![monday]));
+    let days = block_on(a.workdays()).unwrap();
+    assert_eq!(days.len(), 3);
+    assert_eq!(days[2].minutes_late(), Some(30));
+    let r = block_on(a.import_times(&file)).unwrap();
+    assert_eq!((r.added, r.filled), (0, 0));
+    assert_eq!(block_on(a.workdays()).unwrap(), days);
+    // A departure tapped later on the phone fills the gap here.
+    block_on(a.record_workday(typed("2026-12-17", "08:00", ""), None)).unwrap();
+    let r = block_on(a.import_times("date,arrived,left\n2026-12-17,08:00,16:00\n")).unwrap();
+    assert_eq!((r.added, r.filled, r.kept.len()), (0, 1, 0));
+    let days = block_on(a.workdays()).unwrap();
+    assert_eq!(days[0].minutes(), Some(480));
+    // A file that makes no sense changes nothing.
+    assert!(block_on(a.import_times("date,arrived,left\n2026-12-20,09:00,07:00\n")).is_err());
+    assert_eq!(block_on(a.workdays()).unwrap(), days);
+}
+
+#[test]
+fn times_refresh_the_archived_backup_only_beside_pay_weeks() {
+    let (a, rec) = archived();
+    block_on(a.save_profile(&profile())).unwrap();
+    block_on(a.arrived(at("08:00"))).unwrap();
+    assert_eq!(
+        rec.take(),
+        s(&[]),
+        "a phone with only times must not replace it"
+    );
+    block_on(a.record(week("2026-12-18", 4000), None)).unwrap();
+    rec.take();
+    block_on(a.left(at("16:00"))).unwrap();
+    assert_eq!(rec.take(), s(&["backup 1 runs"]));
 }

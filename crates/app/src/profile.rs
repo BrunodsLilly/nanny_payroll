@@ -1,4 +1,4 @@
-use nanny_domain::{Address, EddAccount, Ein, PaySettings, SsnLast4};
+use nanny_domain::{Address, EddAccount, Ein, PaySettings, SsnLast4, TimeOfDay};
 use serde::{Deserialize, Serialize};
 
 /// Who is paid and how. Names are only ever stored on this device; they appear on pay statements.
@@ -17,4 +17,6 @@ pub struct Profile {
     pub employer_state_id: Option<EddAccount>,
     /// A live-in domestic worker is exempt from FLSA overtime, so has no code TT.
     pub employee_lives_in: bool,
+    /// When the workday starts, to tell a late arrival. `None`: lateness is not tracked.
+    pub usual_start: Option<TimeOfDay>,
 }

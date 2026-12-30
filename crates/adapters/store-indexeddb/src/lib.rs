@@ -2,15 +2,17 @@
 //!
 //! Database `nanny-payroll`, schema version 1:
 //! - object store `runs`, key path `id`, one pay run per record;
-//! - object store `settings`, out-of-line keys, the profile under key `profile`; other adapters
+//! - object store `settings`, out-of-line keys, the profile under key `profile`, the arrival and
+//!   departure times as one list under key `workdays` (so they needed no schema change, which an
+//!   old tab left open would have blocked); other adapters
 //!   keep small values there under their own keys (see [`IndexedDbStore::get_value`]), so they
 //!   need no schema change.
 //!
 //! Records are plain JSON-compatible objects, so they are readable in the browser's dev tools.
 
 use js_sys::{Array, Promise, Reflect};
-use nanny_app::{PayRunStore, Profile, SettingsStore, StoreError};
-use nanny_domain::PayRun;
+use nanny_app::{PayRunStore, Profile, SettingsStore, StoreError, WorkdayStore};
+use nanny_domain::{PayRun, Workday};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
@@ -26,6 +28,7 @@ pub const DB_VERSION: u32 = 1;
 const RUNS: &str = "runs";
 const SETTINGS: &str = "settings";
 const PROFILE_KEY: &str = "profile";
+const WORKDAYS_KEY: &str = "workdays";
 
 #[derive(Clone)]
 pub struct IndexedDbStore {
@@ -227,6 +230,16 @@ impl PayRunStore for IndexedDbStore {
             store.put(&to_js(r)?).map_err(|e| err("save", e))?;
         }
         committed(&tx).await.map_err(|e| err("replace", e))
+    }
+}
+
+impl WorkdayStore for IndexedDbStore {
+    async fn workdays(&self) -> Result<Vec<Workday>, StoreError> {
+        Ok(self.get_value(WORKDAYS_KEY).await?.unwrap_or_default())
+    }
+
+    async fn save_workdays(&self, days: &[Workday]) -> Result<(), StoreError> {
+        self.put_value(WORKDAYS_KEY, &days).await
     }
 }
 

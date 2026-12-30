@@ -10,6 +10,7 @@ pub mod pay;
 pub mod run;
 pub mod summary;
 pub mod table;
+pub mod workday;
 
 pub use date::Date;
 pub use identity::{Address, EddAccount, Ein, SsnLast4};
@@ -20,3 +21,4 @@ pub use summary::{
     KindOfEmployer, KindOfPayer, Totals, W2, W3, YearSummary, statement_ytd, years_with_runs,
 };
 pub use table::TaxTable;
+pub use workday::{Punctuality, TimeOfDay, WorkWeek, Workday, WorkedTime, by_week};
