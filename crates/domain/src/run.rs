@@ -174,10 +174,10 @@ mod tests {
 
     #[test]
     fn validation() {
-        let r = run("a", "2027-01-08", 4000);
+        let r = run("a", "2028-01-07", 4000);
         assert_eq!(
             validate(&r.input, &r.settings),
-            Err(DomainError::NoTaxTable { year: 2027 })
+            Err(DomainError::NoTaxTable { year: 2028 })
         );
         let r = run("a", "2026-01-08", 0);
         assert_eq!(

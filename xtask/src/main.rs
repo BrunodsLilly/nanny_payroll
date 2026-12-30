@@ -20,24 +20,36 @@ fn allowed(package: &str) -> Option<&'static [&'static str]> {
         "nanny_app" => &["nanny_domain"],
         "nanny_document" => &["nanny_app", "nanny_domain"],
         "nanny_render" => &["nanny_document", "nanny_domain"],
+        // Pure shared libraries any adapter may use: sealing files, the HTTP port.
+        "nanny_crypto" | "nanny_http" => &[],
         // Driven adapters: the core only, never another adapter.
         "nanny_store_memory" | "nanny_store_indexeddb" => &["nanny_app", "nanny_domain"],
         "nanny_archive_files" => &[
             "nanny_app",
             "nanny_document",
+            "nanny_crypto",
             "nanny_domain",
             "nanny_render",
         ],
-        "nanny_blob_memory" | "nanny_blob_gdrive" => &["nanny_app"],
+        "nanny_blob_memory" => &["nanny_app"],
+        "nanny_blob_gdrive" | "nanny_blob_api" => &["nanny_app", "nanny_http"],
+        // The API's own hexagon: the router defines its ports (ObjectStore, Identify); S3 is a
+        // driven adapter of those ports; the Lambda binary wires them.
+        "nanny_api_server" => &[],
+        "nanny_object_s3" => &["nanny_api_server"],
+        "nanny_api_lambda" => &["nanny_api_server", "nanny_object_s3"],
         "nanny_render_pdf" => &["nanny_document"],
         // Driving adapters: they wire the core to adapters.
         "nanny_cli" => &["nanny_app", "nanny_domain"],
         "nanny_web" => &[
             "nanny_app",
             "nanny_archive_files",
+            "nanny_blob_api",
             "nanny_blob_gdrive",
+            "nanny_crypto",
             "nanny_document",
             "nanny_domain",
+            "nanny_http",
             "nanny_render",
             "nanny_render_pdf",
             "nanny_store_indexeddb",
@@ -60,7 +72,11 @@ const RESERVED: &[(&str, &[&str])] = &[
     ("web-sys", &["nanny_web", "nanny_store_indexeddb"]),
     ("js-sys", &["nanny_web", "nanny_store_indexeddb"]),
     ("serde-wasm-bindgen", &["nanny_store_indexeddb"]),
-    ("sha2", &["nanny_blob_gdrive"]),
+    ("sha2", &["nanny_blob_gdrive", "nanny_crypto"]),
+    ("aes-gcm", &["nanny_crypto"]),
+    ("hmac", &["nanny_crypto"]),
+    ("aws-sdk-s3", &["nanny_object_s3", "nanny_api_lambda"]),
+    ("lambda_http", &["nanny_api_lambda"]),
     ("percent-encoding", &["nanny_blob_gdrive"]),
     ("pollster", &["nanny_cli"]),
 ];

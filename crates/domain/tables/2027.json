@@ -1,0 +1,47 @@
+{
+  "year": 2027,
+  "sources": [
+    "IRS Pub 15-T (2027, dated Dec 2 2026), Worksheet 1A, annual percentage method, single, standard withholding",
+    "SSA 2027 wage base $192,300 (announced Oct 2026)",
+    "EDD 2027 Withholding Schedules, Method B exact calculation (27methb.pdf)",
+    "EDD 2027 rates: SDI 1.4% on all wages; UI and ETT on the first $7,000; new employer UI 3.4%",
+    "FUTA 2027: California credit reduction not final until Nov 2027; 1.8% assumed (0.3% more than 2026), so 2.4%",
+    "City of San Diego minimum wage $18.35 from Jan 1 2027; earned sick leave 1 hour per 30 worked"
+  ],
+  "social_security_bp": 620,
+  "social_security_wage_base": 19230000,
+  "medicare_bp": 145,
+  "sdi_bp": 140,
+  "federal": {
+    "annual_adjustment": 860000,
+    "brackets": [
+      { "over": 800000, "bp": 1000 },
+      { "over": 2080000, "bp": 1200 },
+      { "over": 6002500, "bp": 2200 },
+      { "over": 11712500, "bp": 2400 },
+      { "over": 21632500, "bp": 3200 },
+      { "over": 27255000, "bp": 3500 },
+      { "over": 66937500, "bp": 3700 }
+    ]
+  },
+  "california": {
+    "low_income_exemption": [1952800, 3905600],
+    "standard_deduction": [590000, 1180000],
+    "allowance_credit": 17380,
+    "brackets": [
+      { "over": 0, "bp": 110 },
+      { "over": 1145600, "bp": 220 },
+      { "over": 2715700, "bp": 440 },
+      { "over": 4286100, "bp": 660 },
+      { "over": 5949800, "bp": 880 },
+      { "over": 7519700, "bp": 1023 }
+    ]
+  },
+  "futa_bp": 240,
+  "futa_wage_base": 700000,
+  "ca_ui_default_bp": 340,
+  "ca_ett_bp": 10,
+  "ca_ui_wage_base": 700000,
+  "minimum_wage_hourly": 1835,
+  "sick_leave_hours_worked_per_hour": 30
+}

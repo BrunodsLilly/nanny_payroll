@@ -99,10 +99,20 @@ pub struct YearToDate {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Warning {
-    BelowMinimumWage { minimum: Cents },
+    BelowMinimumWage {
+        minimum: Cents,
+    },
     DailyOvertimeAboveHours,
     LongWeek,
-    SentDiffers { difference: Cents },
+    SentDiffers {
+        difference: Cents,
+    },
+    /// The SDI rate in Settings is not the year's rate (it changes every January).
+    SdiRateDiffers {
+        set_bp: u32,
+        year: i32,
+        year_bp: u32,
+    },
 }
 
 impl Warning {
@@ -121,6 +131,15 @@ impl Warning {
                     "The amount sent differs from net pay by {difference} (the employee received {who})."
                 )
             }
+            Warning::SdiRateDiffers {
+                set_bp,
+                year,
+                year_bp,
+            } => format!(
+                "CA SDI is set to {}%, but the {year} rate is {}%. Change it in Settings before you save this week.",
+                Hours(*set_bp),
+                Hours(*year_bp)
+            ),
         }
     }
 }
@@ -253,6 +272,13 @@ pub fn calculate(
     if hours > LONG_WEEK {
         warnings.push(Warning::LongWeek);
     }
+    if settings.sdi_bp != table.sdi_bp {
+        warnings.push(Warning::SdiRateDiffers {
+            set_bp: settings.sdi_bp,
+            year: table.year,
+            year_bp: table.sdi_bp,
+        });
+    }
     if let Some(sent) = input.amount_sent
         && sent != net
     {
@@ -341,6 +367,47 @@ mod tests {
         assert_eq!(r.ca_ett, Cents(100));
         assert_eq!(r.sick_hours_accrued, Hours(133));
         assert!(r.warnings.is_empty());
+    }
+
+    #[test]
+    fn forty_hours_at_twenty_five_in_2027() {
+        let w = WeekInput {
+            pay_date: Date::parse("2027-01-08").unwrap(),
+            ..week(4000, 0)
+        };
+        let r = calculate(
+            &w,
+            &settings(2500),
+            YearToDate::default(),
+            &TaxTable::for_year(2027).unwrap(),
+        );
+        // Settings still say 1.3% (the 2026 rate): withheld as set, with a warning.
+        assert_eq!(r.sdi, Cents(1300));
+        assert_eq!(
+            r.warnings[0].message(),
+            "CA SDI is set to 1.3%, but the 2027 rate is 1.4%. Change it in Settings before you save this week."
+        );
+        let s = PaySettings {
+            sdi_bp: 140,
+            ..settings(2500)
+        };
+        let r = calculate(
+            &w,
+            &s,
+            YearToDate::default(),
+            &TaxTable::for_year(2027).unwrap(),
+        );
+        assert_eq!(r.sdi, Cents(1400));
+        assert!(r.warnings.is_empty());
+        // Annual 52,000 - 8,600 = 43,400: 8,000..20,800 at 10% = 1,280; 20,800..43,400 at 12% =
+        // 2,712. 3,992 / 52 = 76.769 -> 76.77.
+        assert_eq!(r.federal_income_tax, Cents(7677));
+        // CA: 52,000 - 5,900 = 46,100. 11,456*1.1% + 15,701*2.2% + 15,704*4.4% + 3,239*6.6%
+        // = 126.016 + 345.422 + 690.976 + 213.774 = 1,376.188; minus 173.80 = 1,202.388; /52 = 23.12.
+        assert_eq!(r.california_income_tax, Cents(2312));
+        assert_eq!(r.futa, Cents(2400));
+        assert_eq!(r.ca_ui, Cents(3400));
+        assert_eq!(r.ca_ett, Cents(100));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # nanny_payroll
 
-Weekly payroll for one household employee in San Diego, California (2026 tax tables).
+Weekly payroll for one household employee in San Diego, California (2026 and 2027 tax tables).
 
 **Start here:** the static web app, live at https://brunodslilly.github.io/nanny_payroll/. It is the payroll core compiled to WebAssembly, runs entirely
 in the browser, and keeps everything in the browser's IndexedDB. Nothing is sent anywhere,
@@ -182,7 +182,7 @@ Employee: Social Security 6.2% to the wage base, Medicare 1.45%, CA SDI 1.3%; op
 Employer: FICA match, FUTA 2.1%, CA UI (your rate) and ETT 0.1%, on the first $7,000. San Diego
 sick leave accrues 1 hour per 30 worked. Every record, edit or delete recomputes the whole year
 in pay-date order so wage-base caps stay right. A pay date in a year without a table is refused.
-Before the first 2027 payday add `crates/domain/tables/2027.json` and list it in `table.rs`.
+Each January add `crates/domain/tables/<year>.json` and list it in `table.rs`; then set the new CA SDI rate in Settings (a week warns while it differs). The 2027 FUTA rate assumes California's credit reduction grows to 1.8%; update it when the DOL announces it in November 2027.
 
 `node scripts/parity/check.mjs` checks the Rust results against the earlier JavaScript
 calculator's formula on 50,000 random weeks (to the cent).
