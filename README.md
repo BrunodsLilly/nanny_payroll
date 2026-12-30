@@ -52,6 +52,8 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 python3 -m http.server -d site 8000     # http://localhost:8000
 ```
 
+With Nix, `nix develop` gives a shell with all of these tools at the pinned versions, so skip the first two commands.
+
 Pages: Pay (live preview, then save), History, a printable California pay statement per week
 (with paid sick leave accrued, used and available, and a "Download PDF" button), Year (quarters,
 EDD and IRS totals, W-2 boxes), Downloads (PDFs and CSV per year), Settings, Backup (download a
