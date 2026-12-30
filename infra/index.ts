@@ -13,8 +13,10 @@ import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 
 const config = new pulumi.Config();
-// The repository whose master branch may upload the site.
-const githubRepo = config.get("githubRepo") ?? "BrunodsLilly/nanny_payroll";
+// The repository whose master branch may upload the site, as GitHub names it in the OIDC token's
+// sub claim: owner and repository, each with its permanent id, so a later repository reusing the
+// name doesn't match.
+const githubRepo = config.get("githubRepo") ?? "BrunodsLilly@92108779/nanny_payroll@1432666275";
 // Globally unique prefix for the Cognito sign-in domain, e.g. "nanny-payroll-<random>".
 const domainPrefix = config.require("cognitoDomainPrefix");
 const ownerEmail = config.requireSecret("ownerEmail");
