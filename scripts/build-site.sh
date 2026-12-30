@@ -11,6 +11,9 @@
 #                           The encrypted AWS copy (see infra/README.md). All three set: the
 #                           "Cloud copy" section and her page are built in, and the page's
 #                           connect-src allows those two origins. Any unset: no cloud code runs.
+#   NANNY_MOVED_TO          The site's new address (https://...). Set: the page carries a notice
+#                           that it moved, with a link there and a nudge to download a backup.
+#                           Used for the old GitHub Pages copy after the move to AWS.
 #
 # Examples: ./scripts/build-site.sh
 #           OUT=site-drive NANNY_GDRIVE_CLIENT_ID=test-client-id.apps.googleusercontent.com ./scripts/build-site.sh
@@ -46,6 +49,17 @@ if [[ -n "$cloud" ]]; then
   sed -i.bak "s#connect-src 'self' https://www.googleapis.com;#connect-src 'self' https://www.googleapis.com $cloud;#" "$OUT/index.html"
   rm -f "$OUT/index.html.bak"
   grep -q "$cloud" "$OUT/index.html" || { echo "could not add the cloud origins to the CSP" >&2; exit 1; }
+fi
+if [[ -n "${NANNY_MOVED_TO:-}" ]]; then
+  if [[ ! "$NANNY_MOVED_TO" =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]]; then
+    echo "NANNY_MOVED_TO must be an https address (got '$NANNY_MOVED_TO')" >&2
+    exit 1
+  fi
+  notice="<p class=\"moved no-print\" role=\"alert\">This page has moved to <a href=\"$NANNY_MOVED_TO\">$NANNY_MOVED_TO</a>. Download a backup on the <a href=\"#/backup\">Backup</a> page, then import it there. Your weeks stay in this browser until you do.</p>"
+  # The address is checked above, so it holds no quote, "|" or "&".
+  sed -i.bak "s|<div id=\"flash\" class=\"no-print\"></div>|$notice<div id=\"flash\" class=\"no-print\"></div>|" "$OUT/index.html"
+  rm -f "$OUT/index.html.bak"
+  grep -q 'class="moved' "$OUT/index.html" || { echo "could not add the moved notice" >&2; exit 1; }
 fi
 touch "$OUT/.nojekyll"
 if [[ -n "$NANNY_GDRIVE_CLIENT_ID" ]]; then drive="Google Drive available"; else drive="no Google Drive"; fi

@@ -63,11 +63,10 @@ Data safety: browsers can clear site data (Safari after 7 days unused unless the
 the home screen). Download a backup after each payday. The page asks the browser for persistent
 storage, works offline after the first visit, and its Content-Security-Policy blocks any request
 to another site except `https://www.googleapis.com`, which only the optional Google Drive copy
-uses, and only after you connect it. All `*.github.io` project sites of one account share a browser origin, so a
-custom subdomain would isolate the data further.
-
-Deploys to GitHub Pages from `master` via `.github/workflows/site.yml` once Settings > Pages >
-Source is set to GitHub Actions.
+uses, and only after you connect it. All `*.github.io` project sites of one account share a browser
+origin, so the deployed site lives on its own address instead: S3 behind CloudFront, uploaded from
+`master` by `.github/workflows/site.yml` (set up in `infra/README.md`). Until that is set up the
+workflow deploys to GitHub Pages; afterwards the Pages address shows a notice that the site moved.
 
 ## PDF downloads
 
@@ -171,8 +170,8 @@ and lets the employee read and download her own pay statements on her phone.
   sessionStorage. The API (API Gateway JWT authorizer, then a Rust Lambda) lets group `writer`
   read and write both spaces and group `reader` read `nanny` only.
 - Every `*.github.io` project site of one account shares one browser origin, so another Pages site
-  of the same account could read the keys in IndexedDB. Keep only trusted code there, or give this
-  app its own domain.
+  of the same account could read the keys in IndexedDB. That is why the site is served from its own
+  CloudFront address, and the Pages copy is built without the cloud copy once it has moved.
 
 Deploying it: `infra/README.md`. Design and review: `docs/designs/2026-12-20-aws-encrypted-sync.md`.
 

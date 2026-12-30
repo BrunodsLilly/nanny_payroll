@@ -73,8 +73,10 @@ pulumi config set --secret ownerEmail      # it asks for the value; nothing land
 pulumi config set --secret nannyEmail      # optional until she is ready
 ```
 
-`siteOrigin` and `siteUrl` default to `https://brunodslilly.github.io` and
-`https://brunodslilly.github.io/nanny_payroll/`.
+The site is served by this stack's CloudFront distribution, on its own `*.cloudfront.net`
+address, so no other site shares its browser storage. `siteOrigin` and `siteUrl` default to that
+address; set them only if a custom domain goes in front. `githubRepo` (default
+`BrunodsLilly/nanny_payroll`) is the repository whose `master` may upload the site.
 
 ## Each deploy
 
@@ -85,19 +87,42 @@ cd infra
 npm test             # type check and the mock run (no AWS)
 pulumi preview       # read it: what will be created, changed, deleted
 pulumi up            # only after the preview looks right
-pulumi stack output  # apiUrl, cognitoDomain, cognitoClientId: none of them secret
+pulumi stack output apiUrl   # and each name below, one at a time: the full output holds the account number
 ```
 
-Then give the site build those three outputs as repository variables (Settings, Secrets and
-variables, Actions, Variables): `NANNY_API_URL`, `NANNY_COGNITO_DOMAIN`,
-`NANNY_COGNITO_CLIENT_ID`. The next Pages deploy shows "Cloud copy" in Settings.
+Then, once, give GitHub what the site build and upload need (Settings, Secrets and variables,
+Actions). From the mini with `gh`:
+
+```sh
+gh variable set NANNY_API_URL           --body "$(pulumi stack output apiUrl)"
+gh variable set NANNY_COGNITO_DOMAIN    --body "$(pulumi stack output cognitoDomain)"
+gh variable set NANNY_COGNITO_CLIENT_ID --body "$(pulumi stack output cognitoClientId)"
+gh variable set NANNY_SITE_BUCKET       --body "$(pulumi stack output siteBucketName)"
+gh variable set NANNY_SITE_DISTRIBUTION --body "$(pulumi stack output distributionId)"
+gh variable set NANNY_SITE_URL          --body "$(pulumi stack output siteAddress)"
+gh variable set NANNY_AWS_REGION        --body us-east-2
+pulumi stack output --show-secrets deployRoleArn | gh secret set AWS_SITE_DEPLOY_ROLE
+```
+
+The role is a secret because its name holds the account number. The next push to `master`
+uploads the site to the bucket, and the old GitHub Pages address turns into a notice that the
+site moved (it keeps working, without the cloud copy, so a backup can still be downloaded there).
+
+If Google Drive is on, add the new address to the Google OAuth client: its origin under
+Authorized JavaScript origins, and the address with its trailing slash under Authorized redirect
+URIs.
+
+Moving from the old address: browser data stays with the address it was saved on. On the old
+page, download a backup (Backup page); on the new one, import it. Cloud keys made on the old page
+come back with the recovery code.
 
 Cognito emails each user a temporary password. At first sign-in they set a password and add an
 authenticator app.
 
 ## Costs and undo
 
-At this size: S3, Lambda and API Gateway stay within cents a month; Cognito Essentials is free
+At this size: S3, CloudFront, Lambda and API Gateway stay within cents a month (CloudFront's
+always-free allowance covers 1 TB and 10 million requests a month); Cognito Essentials is free
 for the first 10,000 monthly users. The user pool has deletion protection; to remove everything,
 set `deletionProtection` to `INACTIVE`, `pulumi up`, then `pulumi destroy`. The data bucket keeps
 earlier versions of each file for 90 days.

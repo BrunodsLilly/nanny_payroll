@@ -1,7 +1,10 @@
 // AWS for the nanny payroll cloud copy.
 //
-// Browser (GitHub Pages) --access token--> API Gateway HTTP API (JWT authorizer, Cognito)
+// Browser --loads the page from--> CloudFront --> private S3 bucket of the built site
+//   (its own web origin: no other site shares the browser storage that holds the keys).
+// Browser --access token--> API Gateway HTTP API (JWT authorizer, Cognito)
 //   --> Rust Lambda (crates/adapters/api-lambda) --> private S3 bucket of NPE1 envelopes.
+// GitHub Actions on master --OIDC, no stored keys--> a role that may only upload the site.
 //
 // The keys never reach AWS: the bucket holds only ciphertext under HMAC ids. Users' emails come
 // from stack config secrets (never from files in git). See README.md for the one-time setup.
@@ -10,8 +13,8 @@ import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 
 const config = new pulumi.Config();
-const siteOrigin = config.get("siteOrigin") ?? "https://brunodslilly.github.io";
-const siteUrl = config.get("siteUrl") ?? `${siteOrigin}/nanny_payroll/`;
+// The repository whose master branch may upload the site.
+const githubRepo = config.get("githubRepo") ?? "BrunodsLilly/nanny_payroll";
 // Globally unique prefix for the Cognito sign-in domain, e.g. "nanny-payroll-<random>".
 const domainPrefix = config.require("cognitoDomainPrefix");
 const ownerEmail = config.requireSecret("ownerEmail");
@@ -74,6 +77,172 @@ new aws.s3.BucketPolicy("data-tls-only", {
                 Action: "s3:*",
                 Resource: [bucket.arn, pulumi.interpolate`${bucket.arn}/*`],
                 Condition: { Bool: { "aws:SecureTransport": "false" } },
+            },
+        ],
+    }),
+});
+
+// ---------- The site: private bucket behind CloudFront, on its own origin ----------
+
+export const siteBucket = new aws.s3.Bucket("site", { forceDestroy: true, tags });
+
+new aws.s3.BucketOwnershipControls("site", {
+    bucket: siteBucket.id,
+    rule: { objectOwnership: "BucketOwnerEnforced" },
+});
+
+new aws.s3.BucketPublicAccessBlock("site", {
+    bucket: siteBucket.id,
+    blockPublicAcls: true,
+    blockPublicPolicy: true,
+    ignorePublicAcls: true,
+    restrictPublicBuckets: true,
+});
+
+new aws.s3.BucketServerSideEncryptionConfiguration("site", {
+    bucket: siteBucket.id,
+    rules: [{ applyServerSideEncryptionByDefault: { sseAlgorithm: "AES256" } }],
+});
+
+const oac = new aws.cloudfront.OriginAccessControl("site", {
+    originAccessControlOriginType: "s3",
+    signingBehavior: "always",
+    signingProtocol: "sigv4",
+    description: "CloudFront reads the nanny payroll site bucket",
+});
+
+// The page's own CSP (a meta tag, built by scripts/build-site.sh) limits scripts and connections;
+// headers add what a meta tag can't: no framing, HTTPS only.
+const headers = new aws.cloudfront.ResponseHeadersPolicy("site", {
+    securityHeadersConfig: {
+        strictTransportSecurity: {
+            accessControlMaxAgeSec: 31536000,
+            includeSubdomains: true,
+            preload: false,
+            override: true,
+        },
+        contentTypeOptions: { override: true },
+        frameOptions: { frameOption: "DENY", override: true },
+        referrerPolicy: { referrerPolicy: "no-referrer", override: true },
+        contentSecurityPolicy: {
+            contentSecurityPolicy: "frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+            override: true,
+        },
+    },
+});
+
+// AWS managed cache policy "CachingOptimized". Deploys invalidate everything; files are uploaded
+// with Cache-Control: no-cache so browsers revalidate.
+const cachingOptimized = "658327ea-f89d-4fab-a63d-7e88639e58f6";
+
+export const distribution = new aws.cloudfront.Distribution("site", {
+    enabled: true,
+    comment: "nanny payroll site",
+    defaultRootObject: "index.html",
+    priceClass: "PriceClass_100",
+    httpVersion: "http2and3",
+    isIpv6Enabled: true,
+    origins: [
+        {
+            originId: "site",
+            domainName: siteBucket.bucketRegionalDomainName,
+            originAccessControlId: oac.id,
+        },
+    ],
+    defaultCacheBehavior: {
+        targetOriginId: "site",
+        viewerProtocolPolicy: "redirect-to-https",
+        allowedMethods: ["GET", "HEAD"],
+        cachedMethods: ["GET", "HEAD"],
+        compress: true,
+        cachePolicyId: cachingOptimized,
+        responseHeadersPolicyId: headers.id,
+    },
+    restrictions: { geoRestriction: { restrictionType: "none" } },
+    viewerCertificate: { cloudfrontDefaultCertificate: true },
+    tags,
+});
+
+new aws.s3.BucketPolicy("site", {
+    bucket: siteBucket.id,
+    policy: pulumi.jsonStringify({
+        Version: "2012-10-17",
+        Statement: [
+            {
+                Sid: "CloudFrontReads",
+                Effect: "Allow",
+                Principal: { Service: "cloudfront.amazonaws.com" },
+                Action: "s3:GetObject",
+                Resource: pulumi.interpolate`${siteBucket.arn}/*`,
+                Condition: { StringEquals: { "AWS:SourceArn": distribution.arn } },
+            },
+            {
+                Sid: "TlsOnly",
+                Effect: "Deny",
+                Principal: "*",
+                Action: "s3:*",
+                Resource: [siteBucket.arn, pulumi.interpolate`${siteBucket.arn}/*`],
+                Condition: { Bool: { "aws:SecureTransport": "false" } },
+            },
+        ],
+    }),
+});
+
+// Override only to put the site somewhere else (for example a custom domain in front).
+const siteOrigin: pulumi.Input<string> =
+    config.get("siteOrigin") ?? pulumi.interpolate`https://${distribution.domainName}`;
+const siteUrl: pulumi.Input<string> = config.get("siteUrl") ?? pulumi.interpolate`${siteOrigin}/`;
+
+// GitHub Actions signs in with OIDC: only master of this repository, only to upload the site.
+const github = new aws.iam.OpenIdConnectProvider("github", {
+    url: "https://token.actions.githubusercontent.com",
+    clientIdLists: ["sts.amazonaws.com"],
+    tags,
+});
+
+const deployRole = new aws.iam.Role("site-deploy", {
+    assumeRolePolicy: pulumi.jsonStringify({
+        Version: "2012-10-17",
+        Statement: [
+            {
+                Effect: "Allow",
+                Principal: { Federated: github.arn },
+                Action: "sts:AssumeRoleWithWebIdentity",
+                Condition: {
+                    StringEquals: {
+                        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                        "token.actions.githubusercontent.com:sub": `repo:${githubRepo}:ref:refs/heads/master`,
+                    },
+                },
+            },
+        ],
+    }),
+    maxSessionDuration: 3600,
+    tags,
+});
+
+new aws.iam.RolePolicy("site-deploy", {
+    role: deployRole.id,
+    policy: pulumi.jsonStringify({
+        Version: "2012-10-17",
+        Statement: [
+            {
+                Sid: "Files",
+                Effect: "Allow",
+                Action: ["s3:PutObject", "s3:DeleteObject"],
+                Resource: pulumi.interpolate`${siteBucket.arn}/*`,
+            },
+            {
+                Sid: "List",
+                Effect: "Allow",
+                Action: ["s3:ListBucket"],
+                Resource: siteBucket.arn,
+            },
+            {
+                Sid: "Invalidate",
+                Effect: "Allow",
+                Action: ["cloudfront:CreateInvalidation"],
+                Resource: distribution.arn,
             },
         ],
     }),
@@ -295,3 +464,9 @@ export const apiUrl = api.apiEndpoint;
 export const cognitoDomain = pulumi.interpolate`https://${domainPrefix}.auth.${region}.amazoncognito.com`;
 export const cognitoClientId = client.id;
 export const bucketName = bucket.id;
+// The site deploy (repository variables and one secret; see README.md).
+export const siteAddress = siteUrl;
+export const siteBucketName = siteBucket.id;
+export const distributionId = distribution.id;
+// Holds the account number: store it as a repository secret, never a variable or a log line.
+export const deployRoleArn = pulumi.secret(deployRole.arn);
