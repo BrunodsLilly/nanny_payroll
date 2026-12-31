@@ -152,6 +152,32 @@ fn a_bonus_survives_edits_and_the_backup() {
     assert_eq!(restored, run);
 }
 
+/// The owner's path for a week saved first: add a bonus, change it, clear it. Net pay is from the
+/// reference calculator (`scripts/parity/reference.mjs`) for the same gross.
+#[test]
+fn a_bonus_can_be_added_changed_and_cleared_on_a_saved_week() {
+    let a = app();
+    block_on(a.save_profile(&profile())).unwrap();
+    let mut w = week("2026-01-09", 4000);
+    let original = block_on(a.record(w.clone(), None)).unwrap();
+    assert_eq!(original.result.gross, Cents(100_000));
+    assert_eq!(original.result.net, Cents(80_789));
+
+    for (bonus, gross, net) in [
+        (100_000, 200_000, 143_601),
+        (50_000, 150_000, 114_179),
+        (0, 100_000, 80_789),
+    ] {
+        w.bonus = Cents(bonus);
+        block_on(a.record(w.clone(), Some(original.id.clone()))).unwrap();
+        let saved = block_on(a.get(&original.id)).unwrap();
+        assert_eq!(saved.input.bonus, Cents(bonus));
+        assert_eq!(saved.result.gross, Cents(gross), "bonus {bonus}");
+        assert_eq!(saved.result.net, Cents(net), "bonus {bonus}");
+    }
+    assert_eq!(block_on(a.history()).unwrap(), [original]);
+}
+
 #[test]
 fn a_backup_from_before_bonuses_restores_with_none() {
     let a = app();
