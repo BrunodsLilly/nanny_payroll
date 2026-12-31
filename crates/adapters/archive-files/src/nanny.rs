@@ -127,7 +127,7 @@ impl NannyIndex {
                         overtime_pay: r.overtime_pay,
                         sick_hours: r.sick_hours,
                         sick_pay: r.sick_pay,
-                        bonus_pay: Cents::ZERO,
+                        bonus_pay: r.bonus_pay,
                         social_security: r.social_security,
                         medicare: r.medicare,
                         sdi: r.sdi,

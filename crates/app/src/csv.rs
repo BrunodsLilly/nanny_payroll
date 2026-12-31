@@ -1,8 +1,8 @@
 //! Import past pay weeks from a simple CSV, for history kept elsewhere.
 //!
 //! Header row required. Columns, in any order (case-insensitive; extra columns are ignored):
-//! `pay_date` (required), `hours`, `daily_overtime`, `sick_hours_used`, `amount_sent`,
-//! `hourly_rate` (defaults to the rate in Settings), `note`, `period_start`, `period_end`.
+//! `pay_date` (required), `hours`, `daily_overtime`, `sick_hours_used`, `bonus`,
+//! `amount_sent`, `hourly_rate` (defaults to the rate in Settings), `note`, `period_start`, `period_end`.
 
 use nanny_domain::{Cents, Date, Hours, WeekInput};
 
@@ -25,10 +25,11 @@ pub fn parse(text: &str) -> Result<Vec<CsvRow>, String> {
         .collect();
     let find = |name: &str| cols.iter().position(|c| c == name);
     let date_col = find("pay_date").ok_or("The header needs a pay_date column.")?;
-    let (h, dot, sick, sent, rate, note) = (
+    let (h, dot, sick, bonus, sent, rate, note) = (
         find("hours"),
         find("daily_overtime"),
         find("sick_hours_used"),
+        find("bonus"),
         find("amount_sent"),
         find("hourly_rate"),
         find("note"),
@@ -76,7 +77,7 @@ pub fn parse(text: &str) -> Result<Vec<CsvRow>, String> {
                 hours: hours_of(h, "hours")?,
                 daily_overtime: hours_of(dot, "daily_overtime")?,
                 sick_hours_used: hours_of(sick, "sick_hours_used")?,
-                bonus: Cents::ZERO,
+                bonus: money_of(bonus, "bonus")?.unwrap_or(Cents::ZERO),
                 amount_sent: money_of(sent, "amount_sent")?,
                 note: get(note).to_string(),
                 period_start: date_of(ps, "period_start")?,

@@ -218,7 +218,8 @@ pub fn calculate(
     let overtime_pay = Cents(div_round(overtime_hours.0 as i128 * rate * 3, 200) as i64);
     let sick_pay = Cents(div_round(sick_hours.0 as i128 * rate, 100) as i64);
     let flsa_overtime_premium = flsa_overtime_premium(hours, settings.hourly_rate);
-    let gross = regular_pay + overtime_pay + sick_pay;
+    let bonus_pay = input.bonus;
+    let gross = regular_pay + overtime_pay + sick_pay + bonus_pay;
 
     let ss_room = Cents(table.social_security_wage_base) - ytd.gross;
     let social_security_wages = gross.min(ss_room.max(Cents::ZERO));
@@ -300,7 +301,7 @@ pub fn calculate(
         regular_pay,
         overtime_pay,
         sick_pay,
-        bonus_pay: Cents::ZERO,
+        bonus_pay,
         gross,
         social_security,
         medicare,

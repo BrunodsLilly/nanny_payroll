@@ -90,10 +90,13 @@ pub fn run_form(input: &WeekInput, editing: Option<&str>, profile: &Profile) -> 
             h.to_string()
         }
     };
-    let sent = input
-        .amount_sent
-        .map(|c| format!("{}.{:02}", c.0 / 100, c.0 % 100))
-        .unwrap_or_default();
+    let money = |c: Cents| format!("{}.{:02}", c.0 / 100, c.0 % 100);
+    let sent = input.amount_sent.map(money).unwrap_or_default();
+    let bonus = if input.bonus.0 == 0 {
+        String::new()
+    } else {
+        money(input.bonus)
+    };
     html! {
         section.card {
             h2 { @if editing.is_some() { "Edit pay week" } @else { "Pay this week" } }
@@ -105,6 +108,7 @@ pub fn run_form(input: &WeekInput, editing: Option<&str>, profile: &Profile) -> 
                     label { "Hours worked" input type="text" inputmode="decimal" name="hours" autocomplete="off" placeholder="40" value=(opt_h(input.hours)); }
                     label { "Of those, hours past 9 in a day" input type="text" inputmode="decimal" name="daily_overtime" autocomplete="off" placeholder="0" value=(opt_h(input.daily_overtime)); }
                     label { "Paid sick hours used" input type="text" inputmode="decimal" name="sick_hours_used" autocomplete="off" placeholder="0" value=(opt_h(input.sick_hours_used)); }
+                    label { "Bonus before taxes (optional)" input type="text" inputmode="decimal" name="bonus" autocomplete="off" placeholder="0" value=(bonus); small { "A thank-you gift, not promised for hours worked. Taxed with this week's pay. If you send it separately, enter the total of both as the amount you sent." } }
                     label { "Amount you sent (optional)" input type="text" inputmode="decimal" name="amount_sent" autocomplete="off" placeholder="leave blank until paid" value=(sent); }
                     label { "Note (optional, only for you)" input type="text" name="note" autocomplete="off" value=(input.note); }
                 }
@@ -279,7 +283,7 @@ pub fn backup(today: Date, count: usize) -> Html {
             label.file { "Choose backup file" input type="file" accept=".json,application/json" data-import="backup"; }
             h3 { "Import past weeks (CSV)" }
             p { "A header row, then one row per week. Columns: " code { "pay_date" } " (required), " code { "hours" } ", " code { "daily_overtime" } ", "
-                code { "sick_hours_used" } ", " code { "amount_sent" } ", " code { "hourly_rate" } " (defaults to Settings), " code { "note" } ". Rows are added to what is here." }
+                code { "sick_hours_used" } ", " code { "bonus" } ", " code { "amount_sent" } ", " code { "hourly_rate" } " (defaults to Settings), " code { "note" } ". Rows are added to what is here." }
             pre { "pay_date,hours,amount_sent\n2026-01-09,40,900.00\n2026-01-16,32.5," }
             label.file { "Choose CSV file" input type="file" accept=".csv,text/csv" data-import="csv"; }
         }

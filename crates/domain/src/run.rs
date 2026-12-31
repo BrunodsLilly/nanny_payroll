@@ -89,7 +89,14 @@ pub fn validate(input: &WeekInput, settings: &PaySettings) -> Result<TaxTable, D
         return Err(DomainError::NoHourlyRate);
     }
     if input.hours.0 == 0 && input.sick_hours_used.0 == 0 {
-        return Err(DomainError::NothingToPay);
+        return Err(if input.bonus == Cents::ZERO {
+            DomainError::NothingToPay
+        } else {
+            DomainError::OnlyBonus
+        });
+    }
+    if input.bonus < Cents::ZERO {
+        return Err(DomainError::NegativeBonus);
     }
     let (start, end) = input.period();
     let span = end.days_since_epoch() - start.days_since_epoch();

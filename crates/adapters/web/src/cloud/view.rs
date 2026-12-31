@@ -242,6 +242,7 @@ fn mine_statement(year: i32, e: &NannyEntry) -> Html {
                 @if d.sick_hours.0 > 0 {
                     (row("Sick pay", Some(format!("{} at {}", hrs(d.sick_hours), d.hourly_rate)), d.sick_pay.to_string()))
                 }
+                @if d.bonus_pay.0 > 0 { (row("Bonus", None, d.bonus_pay.to_string())) }
                 div.row.total { span { "You earned" } span { (e.gross) } }
                 @for (label, amount) in [
                     ("Social Security", d.social_security),

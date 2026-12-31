@@ -43,12 +43,18 @@ pub fn week(f: &Fields) -> Result<WeekInput, String> {
     } else {
         Some(Cents::parse(&sent).ok_or(format!("Amount sent: \"{sent}\" is not an amount."))?)
     };
+    let bonus = f.text("bonus");
+    let bonus = if bonus.is_empty() {
+        Cents::ZERO
+    } else {
+        Cents::parse(&bonus).ok_or(format!("Bonus: \"{bonus}\" is not an amount."))?
+    };
     Ok(WeekInput {
         pay_date,
         hours: f.hours("hours", "Hours worked")?,
         daily_overtime: f.hours("daily_overtime", "Hours past 9 in a day")?,
         sick_hours_used: f.hours("sick_hours_used", "Sick hours used")?,
-        bonus: Cents::ZERO,
+        bonus,
         amount_sent,
         note: f.text("note"),
         period_start: optional_date(f, "period_start", "Pay period start")?,

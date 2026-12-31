@@ -5,11 +5,12 @@
 use nanny_domain::{Cents, Hours, PayRun};
 
 /// Columns `nanny_app::csv::parse` reads, in this order.
-pub const INPUT_COLUMNS: [&str; 7] = [
+pub const INPUT_COLUMNS: [&str; 8] = [
     "pay_date",
     "hours",
     "daily_overtime",
     "sick_hours_used",
+    "bonus",
     "amount_sent",
     "hourly_rate",
     "note",
@@ -72,6 +73,7 @@ pub fn pay_runs(runs: &[PayRun]) -> String {
             hours(r.input.hours),
             hours(r.input.daily_overtime),
             hours(r.input.sick_hours_used),
+            money(r.input.bonus),
             r.input.amount_sent.map(money).unwrap_or_default(),
             money(r.settings.hourly_rate),
             r.input.note.clone(),
