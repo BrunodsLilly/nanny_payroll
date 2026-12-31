@@ -204,6 +204,34 @@ fn statement_with_empty_names_and_withholding_off() {
     );
 }
 
+/// docs/designs/2026-12-31-bonus-line.md, "Done when" 8: its own line after sick pay, only when
+/// there is one, on the owner's and the employee's copies.
+#[test]
+fn a_bonus_has_its_own_line_only_when_there_is_one() {
+    let p = test_support::profile();
+    let mut w = busy_week();
+    w.bonus = Cents(50_000);
+    let st = test_support::statement(&p, w);
+    for doc in [statement(&st), statement_for_employee(&st)] {
+        let slip = find_lines(&doc, "Regular pay");
+        let labels: Vec<&str> = slip.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(
+            labels[..5],
+            [
+                "Regular pay",
+                "Overtime pay",
+                "Sick pay",
+                "Bonus",
+                "Gross pay"
+            ]
+        );
+        assert_eq!(slip[3].amount, "$500.00");
+        assert_eq!(slip[3].note, "");
+    }
+    let none = statement(&test_support::statement(&p, busy_week()));
+    assert_eq!(amount(find_lines(&none, "Regular pay"), "Bonus"), None);
+}
+
 #[test]
 fn amount_sent_equal_to_net_shows_no_difference() {
     let p = test_support::profile();

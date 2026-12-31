@@ -52,6 +52,8 @@ pub struct WeekInput {
     pub daily_overtime: Hours,
     /// Paid sick leave used this week, paid at the regular rate.
     pub sick_hours_used: Hours,
+    /// A discretionary bonus paid with this week's pay: wages, never hours or overtime.
+    pub bonus: Cents,
     /// What was actually sent, if recorded.
     pub amount_sent: Option<Cents>,
     pub note: String,
@@ -83,6 +85,7 @@ impl Default for WeekInput {
             hours: Hours::ZERO,
             daily_overtime: Hours::ZERO,
             sick_hours_used: Hours::ZERO,
+            bonus: Cents::ZERO,
             amount_sent: None,
             note: String::new(),
             period_start: None,
@@ -152,6 +155,9 @@ pub struct PayResult {
     pub regular_pay: Cents,
     pub overtime_pay: Cents,
     pub sick_pay: Cents,
+    /// Absent (0) from runs stored before it existed.
+    #[serde(default)]
+    pub bonus_pay: Cents,
     pub gross: Cents,
     // Withheld from the employee.
     pub social_security: Cents,
@@ -294,6 +300,7 @@ pub fn calculate(
         regular_pay,
         overtime_pay,
         sick_pay,
+        bonus_pay: Cents::ZERO,
         gross,
         social_security,
         medicare,

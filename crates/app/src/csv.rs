@@ -76,6 +76,7 @@ pub fn parse(text: &str) -> Result<Vec<CsvRow>, String> {
                 hours: hours_of(h, "hours")?,
                 daily_overtime: hours_of(dot, "daily_overtime")?,
                 sick_hours_used: hours_of(sick, "sick_hours_used")?,
+                bonus: Cents::ZERO,
                 amount_sent: money_of(sent, "amount_sent")?,
                 note: get(note).to_string(),
                 period_start: date_of(ps, "period_start")?,

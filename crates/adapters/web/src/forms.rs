@@ -48,6 +48,7 @@ pub fn week(f: &Fields) -> Result<WeekInput, String> {
         hours: f.hours("hours", "Hours worked")?,
         daily_overtime: f.hours("daily_overtime", "Hours past 9 in a day")?,
         sick_hours_used: f.hours("sick_hours_used", "Sick hours used")?,
+        bonus: Cents::ZERO,
         amount_sent,
         note: f.text("note"),
         period_start: optional_date(f, "period_start", "Pay period start")?,

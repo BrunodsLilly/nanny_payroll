@@ -56,6 +56,9 @@ pub struct NannyDetail {
     pub overtime_pay: Cents,
     pub sick_hours: Hours,
     pub sick_pay: Cents,
+    /// Absent (0) from an index written before it existed.
+    #[serde(default)]
+    pub bonus_pay: Cents,
     pub social_security: Cents,
     pub medicare: Cents,
     pub sdi: Cents,
@@ -124,6 +127,7 @@ impl NannyIndex {
                         overtime_pay: r.overtime_pay,
                         sick_hours: r.sick_hours,
                         sick_pay: r.sick_pay,
+                        bonus_pay: Cents::ZERO,
                         social_security: r.social_security,
                         medicare: r.medicare,
                         sdi: r.sdi,

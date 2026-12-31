@@ -43,6 +43,7 @@ pub fn week(i: usize) -> WeekInput {
         }),
         daily_overtime: Hours(if i.is_multiple_of(3) { 150 } else { 0 }),
         sick_hours_used: Hours(if i.is_multiple_of(5) { 400 } else { 0 }),
+        bonus: Cents::ZERO,
         // Filled in by `year_runs` once net is known.
         amount_sent: None,
         note: if i.is_multiple_of(7) {

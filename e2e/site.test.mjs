@@ -196,6 +196,43 @@ await fresh.page.waitForSelector('text=2026-06-05');
 check(true, 'backup restores into a fresh browser');
 await fresh.ctx.close();
 
+// A bonus on a pay week (docs/designs/2026-12-31-bonus-line.md), in its own browser context so the
+// totals above stay as they are. 2027, $25.00 an hour, 40 hours, SDI 1.4%, $1,000.00 bonus:
+// $2,000.00 gross and $1,442.45 net (domain test).
+const extra = await open();
+const b = extra.page;
+await b.waitForSelector('text=Start here');
+await b.goto(url + '#/settings');
+await b.fill('input[name=hourly_rate]', '25');
+await b.fill('input[name=sdi]', '1.4');
+await b.click('text=Save settings');
+await b.waitForSelector('#run-form');
+await b.fill('input[name=pay_date]', '2027-01-08');
+await b.fill('input[name=bonus]', '1000');
+await b.waitForSelector("#preview >> text=A bonus is paid with a week's pay.");
+check(true, 'a bonus with no hours is refused');
+await b.fill('input[name=hours]', '40');
+await b.fill('input[name=bonus]', '-5');
+await b.click('text=Save this week');
+await b.waitForSelector("#flash >> text=The bonus can't be less than zero.");
+check(await b.isVisible('#run-form'), 'a negative bonus is refused and not saved');
+await b.fill('input[name=bonus]', '1000');
+await b.waitForFunction(() => document.querySelector('#net')?.textContent === '$1,442.45');
+const bonusRow = (scope) => b.locator(`${scope} tr`, { hasText: 'Bonus' }).allTextContents();
+check((await bonusRow('#preview')).join() === 'Bonus$1,000.00', 'the preview shows the bonus and taxes it');
+await b.click('text=Save this week');
+await b.waitForSelector('text=Pay statement');
+check((await bonusRow('.statement')).join() === 'Bonus$1,000.00', 'the saved statement shows the bonus');
+await b.click('.actions >> text=Edit');
+await b.waitForSelector('#run-form');
+check(await b.inputValue('input[name=bonus]') === '1000.00', 'editing the week shows its bonus');
+await b.fill('input[name=note]', 'Synthetic note');
+await b.click('text=Save changes');
+await b.waitForSelector('text=Synthetic note');
+check((await bonusRow('.statement')).join() === 'Bonus$1,000.00'
+  && await b.isVisible('.statement >> text=$1,442.45'), 'the bonus is still there after the edit');
+await extra.ctx.close();
+
 await browser.close();
 server.close();
 console.log(failures ? `${failures} failure(s)` : 'all passed');

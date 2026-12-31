@@ -178,6 +178,28 @@ fn each_space_holds_only_sealed_files_under_opaque_ids() {
     assert!(pdf.starts_with(b"%PDF"));
 }
 
+/// docs/designs/2026-12-31-bonus-line.md, "Done when" 6 and 8: the index carries the bonus, and
+/// one written before it existed reads as none.
+#[test]
+fn the_index_carries_the_bonus_and_an_older_one_has_none() {
+    let w = world();
+    let mut input = week("2026-01-09", 4000, "");
+    input.bonus = Cents(50_000);
+    block_on(w.app.record(input, None)).unwrap();
+    let (_, index) = read(&w.her_store, &key(2), "index/2026");
+    let mut json: serde_json::Value = serde_json::from_slice(&index).unwrap();
+    let bonus = |json: &serde_json::Value| {
+        let index: NannyIndex = serde_json::from_value(json.clone()).unwrap();
+        let e = &index.statements[0];
+        assert_eq!(e.hours, Hours(4000), "a bonus is not hours");
+        e.detail.as_ref().unwrap().bonus_pay
+    };
+    assert_eq!(bonus(&json), Cents(50_000));
+    let detail = json["statements"][0]["detail"].as_object_mut().unwrap();
+    assert!(detail.remove("bonus_pay").is_some());
+    assert_eq!(bonus(&json), Cents::ZERO);
+}
+
 #[test]
 fn unchanged_files_are_not_sealed_again() {
     let w = world();

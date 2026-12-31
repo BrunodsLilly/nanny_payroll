@@ -336,6 +336,7 @@ mod tests {
             hours: Hours(4650),
             daily_overtime: Hours(150),
             sick_hours_used: Hours(400),
+            bonus: Cents(0),
             amount_sent: Some(Cents(98_000)),
             note: "Synthetic week & <test>".into(),
         };
@@ -435,6 +436,7 @@ mod tests {
             hours: Hours(4200),
             daily_overtime: Hours(0),
             sick_hours_used: Hours(100),
+            bonus: Cents(0),
             amount_sent: None,
             note: "Synthetic note only".into(),
         };
@@ -576,6 +578,55 @@ mod tests {
             "preview_withholding_off.html",
             include_str!("../tests/golden/preview_withholding_off.html"),
         );
+    }
+
+    // docs/designs/2026-12-31-bonus-line.md, "Done when" 8 and 10.
+
+    #[test]
+    fn a_bonus_shows_in_the_preview_and_on_the_statement_only_when_there_is_one() {
+        let (run, profile, sum) = synthetic();
+        let mut input = run.input.clone();
+        input.bonus = Cents(50_000);
+        let with = run_with("run-0104", input, run.settings.clone(), 0);
+        let row = r#"<tr><td>Bonus</td><td class="num">$500.00</td></tr>"#;
+        let pages = |r: &PayRun| {
+            [
+                preview(&r.result, r.settings.hourly_rate).into_string(),
+                statement(&st(r, &profile, &sum.year_total)).into_string(),
+            ]
+        };
+        for h in pages(&with) {
+            assert!(h.contains(row), "{h}");
+        }
+        for h in pages(&run) {
+            assert!(!h.contains("Bonus"), "{h}");
+        }
+    }
+
+    #[test]
+    fn the_pay_form_has_an_optional_bonus_filled_in_when_editing() {
+        let profile = identity();
+        let mut input = WeekInput::default();
+        let form = |i: &WeekInput| run_form(i, Some("run-1"), &profile).into_string();
+        let value = |h: &str| {
+            let field = h.split("name=\"bonus\"").nth(1).expect("a bonus field");
+            let tag = field.split('>').next().unwrap();
+            tag.split("value=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let h = form(&input);
+        assert!(h.contains("Bonus before taxes (optional)"), "{h}");
+        assert!(h.find("sick_hours_used") < h.find("name=\"bonus\""));
+        assert!(h.find("name=\"bonus\"") < h.find("name=\"amount_sent\""));
+        assert!(h.contains("A thank-you gift, not promised for hours worked. Taxed with this week's pay. If you send it separately, enter the total of both as the amount you sent."));
+        assert_eq!(value(&h), "", "zero shows as empty");
+        input.bonus = Cents(100_005);
+        assert_eq!(value(&form(&input)), "1000.05");
     }
 
     // Tax forms (steps 2-5 of docs/designs/2026-12-19-tax-forms.md). Fake identity only.
