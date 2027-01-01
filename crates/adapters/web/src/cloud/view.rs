@@ -242,6 +242,7 @@ fn mine_statement(year: i32, e: &NannyEntry) -> Html {
                 @if d.sick_hours.0 > 0 {
                     (row("Sick pay", Some(format!("{} at {}", hrs(d.sick_hours), d.hourly_rate)), d.sick_pay.to_string()))
                 }
+                @if d.bonus_pay.0 > 0 { (row("Bonus", None, d.bonus_pay.to_string())) }
                 div.row.total { span { "You earned" } span { (e.gross) } }
                 @for (label, amount) in [
                     ("Social Security", d.social_security),
@@ -344,6 +345,7 @@ mod tests {
                     overtime_pay: Cents(0),
                     sick_hours: Hours(0),
                     sick_pay: Cents(0),
+                    bonus_pay: Cents(0),
                     social_security: Cents(6_200),
                     medicare: Cents(1_450),
                     sdi: Cents(1_300),
@@ -425,6 +427,23 @@ mod tests {
             ..i.statements[0].clone()
         };
         assert!(page(&old).contains("Taxes and deductions"));
+    }
+
+    /// docs/designs/2026-12-31-bonus-line.md, "Done when" 8.
+    #[test]
+    fn a_statement_shows_a_bonus_only_when_there_is_one() {
+        let mut e = index().statements.remove(0);
+        let page = |e: &NannyEntry| {
+            mine(&MineView::Statement {
+                year: 2026,
+                entry: e,
+            })
+            .into_string()
+        };
+        assert!(!page(&e).contains("Bonus"));
+        e.detail.as_mut().unwrap().bonus_pay = Cents(50_000);
+        let h = page(&e);
+        assert!(h.contains("<span>Bonus</span><span>$500.00</span>"), "{h}");
     }
 
     #[test]

@@ -90,10 +90,13 @@ pub fn run_form(input: &WeekInput, editing: Option<&str>, profile: &Profile) -> 
             h.to_string()
         }
     };
-    let sent = input
-        .amount_sent
-        .map(|c| format!("{}.{:02}", c.0 / 100, c.0 % 100))
-        .unwrap_or_default();
+    let money = |c: Cents| format!("{}.{:02}", c.0 / 100, c.0 % 100);
+    let sent = input.amount_sent.map(money).unwrap_or_default();
+    let bonus = if input.bonus.0 == 0 {
+        String::new()
+    } else {
+        money(input.bonus)
+    };
     html! {
         section.card {
             h2 { @if editing.is_some() { "Edit pay week" } @else { "Pay this week" } }
@@ -105,6 +108,7 @@ pub fn run_form(input: &WeekInput, editing: Option<&str>, profile: &Profile) -> 
                     label { "Hours worked" input type="text" inputmode="decimal" name="hours" autocomplete="off" placeholder="40" value=(opt_h(input.hours)); }
                     label { "Of those, hours past 9 in a day" input type="text" inputmode="decimal" name="daily_overtime" autocomplete="off" placeholder="0" value=(opt_h(input.daily_overtime)); }
                     label { "Paid sick hours used" input type="text" inputmode="decimal" name="sick_hours_used" autocomplete="off" placeholder="0" value=(opt_h(input.sick_hours_used)); }
+                    label { "Bonus before taxes (optional)" input type="text" inputmode="decimal" name="bonus" autocomplete="off" placeholder="0" value=(bonus); small { "A thank-you gift, not promised for hours worked. Taxed with this week's pay. If you send it separately, enter the total of both as the amount you sent." } }
                     label { "Amount you sent (optional)" input type="text" inputmode="decimal" name="amount_sent" autocomplete="off" placeholder="leave blank until paid" value=(sent); }
                     label { "Note (optional, only for you)" input type="text" name="note" autocomplete="off" value=(input.note); }
                 }
@@ -279,7 +283,7 @@ pub fn backup(today: Date, count: usize) -> Html {
             label.file { "Choose backup file" input type="file" accept=".json,application/json" data-import="backup"; }
             h3 { "Import past weeks (CSV)" }
             p { "A header row, then one row per week. Columns: " code { "pay_date" } " (required), " code { "hours" } ", " code { "daily_overtime" } ", "
-                code { "sick_hours_used" } ", " code { "amount_sent" } ", " code { "hourly_rate" } " (defaults to Settings), " code { "note" } ". Rows are added to what is here." }
+                code { "sick_hours_used" } ", " code { "bonus" } ", " code { "amount_sent" } ", " code { "hourly_rate" } " (defaults to Settings), " code { "note" } ". Rows are added to what is here." }
             pre { "pay_date,hours,amount_sent\n2026-01-09,40,900.00\n2026-01-16,32.5," }
             label.file { "Choose CSV file" input type="file" accept=".csv,text/csv" data-import="csv"; }
         }
@@ -336,6 +340,7 @@ mod tests {
             hours: Hours(4650),
             daily_overtime: Hours(150),
             sick_hours_used: Hours(400),
+            bonus: Cents(0),
             amount_sent: Some(Cents(98_000)),
             note: "Synthetic week & <test>".into(),
         };
@@ -435,6 +440,7 @@ mod tests {
             hours: Hours(4200),
             daily_overtime: Hours(0),
             sick_hours_used: Hours(100),
+            bonus: Cents(0),
             amount_sent: None,
             note: "Synthetic note only".into(),
         };
@@ -576,6 +582,55 @@ mod tests {
             "preview_withholding_off.html",
             include_str!("../tests/golden/preview_withholding_off.html"),
         );
+    }
+
+    // docs/designs/2026-12-31-bonus-line.md, "Done when" 8 and 10.
+
+    #[test]
+    fn a_bonus_shows_in_the_preview_and_on_the_statement_only_when_there_is_one() {
+        let (run, profile, sum) = synthetic();
+        let mut input = run.input.clone();
+        input.bonus = Cents(50_000);
+        let with = run_with("run-0104", input, run.settings.clone(), 0);
+        let row = r#"<tr><td>Bonus</td><td class="num">$500.00</td></tr>"#;
+        let pages = |r: &PayRun| {
+            [
+                preview(&r.result, r.settings.hourly_rate).into_string(),
+                statement(&st(r, &profile, &sum.year_total)).into_string(),
+            ]
+        };
+        for h in pages(&with) {
+            assert!(h.contains(row), "{h}");
+        }
+        for h in pages(&run) {
+            assert!(!h.contains("Bonus"), "{h}");
+        }
+    }
+
+    #[test]
+    fn the_pay_form_has_an_optional_bonus_filled_in_when_editing() {
+        let profile = identity();
+        let mut input = WeekInput::default();
+        let form = |i: &WeekInput| run_form(i, Some("run-1"), &profile).into_string();
+        let value = |h: &str| {
+            let field = h.split("name=\"bonus\"").nth(1).expect("a bonus field");
+            let tag = field.split('>').next().unwrap();
+            tag.split("value=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let h = form(&input);
+        assert!(h.contains("Bonus before taxes (optional)"), "{h}");
+        assert!(h.find("sick_hours_used") < h.find("name=\"bonus\""));
+        assert!(h.find("name=\"bonus\"") < h.find("name=\"amount_sent\""));
+        assert!(h.contains("A thank-you gift, not promised for hours worked. Taxed with this week's pay. If you send it separately, enter the total of both as the amount you sent."));
+        assert_eq!(value(&h), "", "zero shows as empty");
+        input.bonus = Cents(100_005);
+        assert_eq!(value(&form(&input)), "1000.05");
     }
 
     // Tax forms (steps 2-5 of docs/designs/2026-12-19-tax-forms.md). Fake identity only.

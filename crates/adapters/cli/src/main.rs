@@ -77,6 +77,7 @@ impl Opts {
             hours: self.hours("hours")?,
             daily_overtime: self.hours("daily-ot")?,
             sick_hours_used: self.hours("sick")?,
+            bonus: Cents::ZERO,
             amount_sent,
             note: self.get("note").unwrap_or_default().to_string(),
             period_start: self.date("period-start")?,

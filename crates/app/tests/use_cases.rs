@@ -129,6 +129,109 @@ fn backup_round_trip_and_csv_import() {
     );
 }
 
+/// docs/designs/2026-12-31-bonus-line.md, "Done when" 5 to 7.
+#[test]
+fn a_bonus_survives_edits_and_the_backup() {
+    let a = app();
+    block_on(a.save_profile(&profile())).unwrap();
+    let mut w = week("2026-01-09", 4000);
+    w.bonus = Cents(100_000);
+    let run = block_on(a.record(w.clone(), None)).unwrap();
+    assert_eq!(run.result.gross, Cents(200_000));
+    assert_eq!(block_on(a.preview(&w, Some(&run.id))).unwrap(), run.result);
+    w.hours = Hours(3200);
+    let run = block_on(a.record(w, Some(run.id))).unwrap();
+    assert_eq!(run.result.gross, Cents(180_000));
+
+    let backup = block_on(a.export()).unwrap();
+    assert_eq!(backup.version, 1);
+    let b = app();
+    block_on(b.import_backup(&backup.to_json())).unwrap();
+    let restored = block_on(b.get(&run.id)).unwrap();
+    assert_eq!(restored.input.bonus, Cents(100_000));
+    assert_eq!(restored, run);
+}
+
+/// The owner's path for a week saved first: add a bonus, change it, clear it. Net pay is from the
+/// reference calculator (`scripts/parity/reference.mjs`) for the same gross.
+#[test]
+fn a_bonus_can_be_added_changed_and_cleared_on_a_saved_week() {
+    let a = app();
+    block_on(a.save_profile(&profile())).unwrap();
+    let mut w = week("2026-01-09", 4000);
+    let original = block_on(a.record(w.clone(), None)).unwrap();
+    assert_eq!(original.result.gross, Cents(100_000));
+    assert_eq!(original.result.net, Cents(80_789));
+
+    for (bonus, gross, net) in [
+        (100_000, 200_000, 143_601),
+        (50_000, 150_000, 114_179),
+        (0, 100_000, 80_789),
+    ] {
+        w.bonus = Cents(bonus);
+        block_on(a.record(w.clone(), Some(original.id.clone()))).unwrap();
+        let saved = block_on(a.get(&original.id)).unwrap();
+        assert_eq!(saved.input.bonus, Cents(bonus));
+        assert_eq!(saved.result.gross, Cents(gross), "bonus {bonus}");
+        assert_eq!(saved.result.net, Cents(net), "bonus {bonus}");
+    }
+    assert_eq!(block_on(a.history()).unwrap(), [original]);
+}
+
+#[test]
+fn a_backup_from_before_bonuses_restores_with_none() {
+    let a = app();
+    block_on(a.save_profile(&profile())).unwrap();
+    let run = block_on(a.record(week("2026-01-09", 4000), None)).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_str(&block_on(a.export()).unwrap().to_json()).unwrap();
+    let old = &mut json["runs"][0];
+    assert!(
+        old["input"]
+            .as_object_mut()
+            .unwrap()
+            .remove("bonus")
+            .is_some()
+    );
+    assert!(
+        old["result"]
+            .as_object_mut()
+            .unwrap()
+            .remove("bonus_pay")
+            .is_some()
+    );
+    let b = app();
+    block_on(b.import_backup(&json.to_string())).unwrap();
+    assert_eq!(block_on(b.history()).unwrap(), [run]);
+}
+
+#[test]
+fn csv_import_takes_an_optional_bonus_and_refuses_a_bad_one() {
+    let a = app();
+    block_on(a.save_profile(&profile())).unwrap();
+    let refused = |csv: &str| block_on(a.import_csv(csv)).unwrap_err().to_string();
+    let e = refused("pay_date,hours,bonus\n2026-01-09,40,-5\n");
+    assert!(e.contains("The bonus can't be less than zero."), "{e}");
+    let e = refused("pay_date,hours,bonus\n2026-01-09,,500\n");
+    assert!(e.contains("A bonus is paid with a week's pay."), "{e}");
+    let e = refused("pay_date,hours,bonus\n2026-01-09,40,lots\n");
+    assert!(
+        e.contains("Line 2: bonus \"lots\" is not an amount."),
+        "{e}"
+    );
+    assert!(block_on(a.history()).unwrap().is_empty());
+
+    block_on(a.import_csv("pay_date,hours,bonus\n2026-01-09,40,\"1,000.00\"\n2026-01-16,40,\n"))
+        .unwrap();
+    block_on(a.import_csv("pay_date,hours\n2026-01-23,40\n")).unwrap();
+    let bonuses: Vec<Cents> = block_on(a.history())
+        .unwrap()
+        .iter()
+        .map(|r| r.result.bonus_pay)
+        .collect();
+    assert_eq!(bonuses, [Cents(0), Cents(0), Cents(100_000)]);
+}
+
 #[test]
 fn statement_has_the_run_profile_and_year_to_date() {
     let a = app();

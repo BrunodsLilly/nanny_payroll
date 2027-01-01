@@ -54,7 +54,8 @@ python3 -m http.server -d site 8000     # http://localhost:8000
 
 With Nix, `nix develop` gives a shell with all of these tools at the pinned versions, so skip the first two commands.
 
-Pages: Pay (live preview, then save), Times (arrivals and departures), History, a printable California pay statement per week
+Pages: Pay (live preview, then save; an optional bonus is taxed with the week's pay and has its own line on
+the slip), Times (arrivals and departures), History, a printable California pay statement per week
 (with paid sick leave accrued, used and available, and a "Download PDF" button), Year (quarters,
 EDD and IRS totals, W-2 boxes), Downloads (PDFs and CSV per year), Settings, Backup (download a
 JSON backup, restore one, import past weeks from CSV).

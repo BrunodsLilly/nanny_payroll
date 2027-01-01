@@ -22,6 +22,9 @@ pub enum DomainError {
         year: i32,
     },
     NothingToPay,
+    /// [`DomainError::NothingToPay`] when a bonus was entered: it needs a week's pay beside it.
+    OnlyBonus,
+    NegativeBonus,
     NoHourlyRate,
     BadPeriod,
     /// A workday with neither time.
@@ -43,6 +46,10 @@ impl fmt::Display for DomainError {
                 "There are no tax tables for {year} yet, so a pay date in {year} can't be calculated. Add the {year} tables first."
             ),
             DomainError::NothingToPay => f.write_str("Enter the hours worked or sick hours used."),
+            DomainError::OnlyBonus => f.write_str(
+                "Enter the hours worked or sick hours used. A bonus is paid with a week's pay.",
+            ),
+            DomainError::NegativeBonus => f.write_str("The bonus can't be less than zero."),
             DomainError::NoHourlyRate => f.write_str("Set the hourly rate in Settings first."),
             DomainError::BadPeriod => f.write_str(
                 "The pay period must start on or before it ends, end on or before the pay date, and last at most 31 days.",
@@ -82,7 +89,14 @@ pub fn validate(input: &WeekInput, settings: &PaySettings) -> Result<TaxTable, D
         return Err(DomainError::NoHourlyRate);
     }
     if input.hours.0 == 0 && input.sick_hours_used.0 == 0 {
-        return Err(DomainError::NothingToPay);
+        return Err(if input.bonus == Cents::ZERO {
+            DomainError::NothingToPay
+        } else {
+            DomainError::OnlyBonus
+        });
+    }
+    if input.bonus < Cents::ZERO {
+        return Err(DomainError::NegativeBonus);
     }
     let (start, end) = input.period();
     let span = end.days_since_epoch() - start.days_since_epoch();

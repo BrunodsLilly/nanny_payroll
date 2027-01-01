@@ -5,11 +5,12 @@
 use nanny_domain::{Cents, Hours, PayRun};
 
 /// Columns `nanny_app::csv::parse` reads, in this order.
-pub const INPUT_COLUMNS: [&str; 7] = [
+pub const INPUT_COLUMNS: [&str; 8] = [
     "pay_date",
     "hours",
     "daily_overtime",
     "sick_hours_used",
+    "bonus",
     "amount_sent",
     "hourly_rate",
     "note",
@@ -72,6 +73,7 @@ pub fn pay_runs(runs: &[PayRun]) -> String {
             hours(r.input.hours),
             hours(r.input.daily_overtime),
             hours(r.input.sick_hours_used),
+            money(r.input.bonus),
             r.input.amount_sent.map(money).unwrap_or_default(),
             money(r.settings.hourly_rate),
             r.input.note.clone(),
@@ -132,7 +134,27 @@ mod tests {
         assert_eq!(rows[0].input, run.input);
         assert_eq!(rows[0].hourly_rate, Some(Cents(2550)));
         assert!(text.contains(",\"late, \"\"short\"\" week\",1234567.89,"));
-        assert_eq!(text.lines().next().unwrap().split(',').count(), 25);
+        assert_eq!(text.lines().next().unwrap().split(',').count(), 26);
+    }
+
+    #[test]
+    fn a_bonus_exports_after_the_sick_hours_and_imports_back() {
+        let run = PayRun {
+            id: "run-0001".into(),
+            input: WeekInput {
+                pay_date: Date::new(2026, 1, 9).unwrap(),
+                hours: Hours(4000),
+                sick_hours_used: Hours(150),
+                bonus: Cents(100_050),
+                ..WeekInput::default()
+            },
+            settings: PaySettings::default(),
+            result: PayResult::default(),
+        };
+        let text = pay_runs(std::slice::from_ref(&run));
+        assert!(text.starts_with("pay_date,hours,daily_overtime,sick_hours_used,bonus,"));
+        assert!(text.contains("\n2026-01-09,40,0,1.5,1000.50,"), "{text}");
+        assert_eq!(nanny_app::csv::parse(&text).unwrap()[0].input, run.input);
     }
 
     #[test]

@@ -62,6 +62,9 @@ pub fn slip(r: &PayResult, rate: Cents) -> Block {
             r.sick_pay.to_string(),
         ));
     }
+    if r.bonus_pay.0 > 0 {
+        rows.push(line("Bonus", "", r.bonus_pay.to_string()));
+    }
     rows.push(total("Gross pay", r.gross.to_string()));
     rows.push(line("Social Security", "6.2%", minus(r.social_security)));
     rows.push(line("Medicare", "1.45%", minus(r.medicare)));

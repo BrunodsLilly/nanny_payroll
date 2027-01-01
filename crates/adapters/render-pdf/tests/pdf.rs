@@ -97,6 +97,25 @@ fn a_statement_is_a_pdf_with_its_figures_as_text() {
     }
 }
 
+/// docs/designs/2026-12-31-bonus-line.md, "Done when" 8.
+#[test]
+fn a_bonus_prints_on_the_statement_only_when_there_is_one() {
+    let mut week = test_support::week(1);
+    assert!(
+        !text(&pdf(&nanny_document::statement(&test_support::statement(
+            &test_support::profile(),
+            week.clone()
+        ))))
+        .contains("Bonus")
+    );
+    week.bonus = nanny_domain::Cents(50_000);
+    let st = test_support::statement(&test_support::profile(), week);
+    has(
+        &text(&pdf(&nanny_document::statement(&st))),
+        &format!("Bonus $500.00 Gross pay {}", st.run.result.gross),
+    );
+}
+
 /// Same bytes across renders and renderers, and the exact bytes captured at `f5e1518` (length and
 /// FNV-1a hash), updated when the statement gained its pay period and identity facts.
 #[test]

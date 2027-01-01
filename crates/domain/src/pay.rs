@@ -52,6 +52,8 @@ pub struct WeekInput {
     pub daily_overtime: Hours,
     /// Paid sick leave used this week, paid at the regular rate.
     pub sick_hours_used: Hours,
+    /// A discretionary bonus paid with this week's pay: wages, never hours or overtime.
+    pub bonus: Cents,
     /// What was actually sent, if recorded.
     pub amount_sent: Option<Cents>,
     pub note: String,
@@ -83,6 +85,7 @@ impl Default for WeekInput {
             hours: Hours::ZERO,
             daily_overtime: Hours::ZERO,
             sick_hours_used: Hours::ZERO,
+            bonus: Cents::ZERO,
             amount_sent: None,
             note: String::new(),
             period_start: None,
@@ -152,6 +155,9 @@ pub struct PayResult {
     pub regular_pay: Cents,
     pub overtime_pay: Cents,
     pub sick_pay: Cents,
+    /// Absent (0) from runs stored before it existed.
+    #[serde(default)]
+    pub bonus_pay: Cents,
     pub gross: Cents,
     // Withheld from the employee.
     pub social_security: Cents,
@@ -212,7 +218,8 @@ pub fn calculate(
     let overtime_pay = Cents(div_round(overtime_hours.0 as i128 * rate * 3, 200) as i64);
     let sick_pay = Cents(div_round(sick_hours.0 as i128 * rate, 100) as i64);
     let flsa_overtime_premium = flsa_overtime_premium(hours, settings.hourly_rate);
-    let gross = regular_pay + overtime_pay + sick_pay;
+    let bonus_pay = input.bonus;
+    let gross = regular_pay + overtime_pay + sick_pay + bonus_pay;
 
     let ss_room = Cents(table.social_security_wage_base) - ytd.gross;
     let social_security_wages = gross.min(ss_room.max(Cents::ZERO));
@@ -294,6 +301,7 @@ pub fn calculate(
         regular_pay,
         overtime_pay,
         sick_pay,
+        bonus_pay,
         gross,
         social_security,
         medicare,
